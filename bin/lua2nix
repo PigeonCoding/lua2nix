@@ -57,10 +57,11 @@ local lua2nix = require("lua2nix")
 
 local function usage()
   io.stderr:write([[
-Usage: lua2nix <config.lua> [-o <output.nix>] [--check]
+Usage: lua2nix <config.lua|-> [-o <output.nix>] [--check]
 
 Evaluates <config.lua> in Lua and writes a NixOS/Home Manager module.
 If -o is omitted, the output path is <config>.nix next to the input file.
+Use - as the input to read Lua from stdin; then -o is required.
 Use -o - to write to stdout.
 
   --check   do not write; exit non-zero if the generated output differs or is missing
@@ -106,10 +107,13 @@ if not input then
   os.exit(1)
 end
 
+local cwd = getcwd()
 if input ~= "-" then
   local input_dir = dirname(input)
   package.path = input_dir .. "/?.lua;" .. input_dir .. "/?/init.lua;" .. package.path
   output = output or (input:gsub("%.lua$", "") .. ".nix")
+else
+  package.path = cwd .. "/?.lua;" .. cwd .. "/?/init.lua;" .. package.path
 end
 
 if check and output == "-" then
@@ -121,6 +125,7 @@ if not output then
   os.exit(1)
 end
 
+local input_label = input == "-" and "stdin" or input
 local input_dir_abs = input == "-" and abs_path(".") or abs_path(dirname(input))
 local output_dir_abs = output == "-" and input_dir_abs or abs_path(dirname(output))
 lua2nix.set_input_dir(input_dir_abs)
@@ -132,13 +137,13 @@ else
   chunk, load_err = loadfile(input, "t")
 end
 if not chunk then
-  io.stderr:write("lua2nix: " .. tostring(load_err) .. "\n")
+  io.stderr:write("lua2nix: cannot load " .. input_label .. ": " .. tostring(load_err) .. "\n")
   os.exit(1)
 end
 
 local ok, result = xpcall(chunk, debug.traceback)
 if not ok then
-  io.stderr:write("lua2nix: " .. tostring(result) .. "\n")
+  io.stderr:write("lua2nix: error while evaluating " .. input_label .. ":\n" .. tostring(result) .. "\n")
   os.exit(1)
 end
 
@@ -149,7 +154,7 @@ local rendered_ok, rendered = xpcall(function()
   })
 end, debug.traceback)
 if not rendered_ok then
-  io.stderr:write("lua2nix: " .. tostring(rendered) .. "\n")
+  io.stderr:write("lua2nix: error while rendering " .. input_label .. ":\n" .. tostring(rendered) .. "\n")
   os.exit(1)
 end
 

@@ -18,7 +18,7 @@ local function expect_error(name, fn, expected_part)
     io.stderr:write("FAIL " .. name .. " (expected error)\n")
     os.exit(1)
   end
-  if expected_part and not tostring(err):find(expected_part) then
+  if expected_part and not tostring(err):find(expected_part, 1, true) then
     io.stderr:write("FAIL " .. name .. "\n")
     io.stderr:write("expected error containing: " .. expected_part .. "\n")
     io.stderr:write("actual error: " .. tostring(err) .. "\n")
@@ -289,7 +289,7 @@ end, "invalid Nix parameter name")
 
 expect_error("symbolic zero-arg call rejected", function()
   return pkgs.foo()
-end, "zero%-argument")
+end, "zero-argument")
 
 expect_error("symbolic attribute assignment rejected", function()
   pkgs.foo = 1
@@ -400,5 +400,19 @@ end, "nix.module")
 expect_error("nix.import missing file", function()
   return lua2nix.import("tests/fixtures/does-not-exist.lua")
 end, "cannot load Lua file")
+
+-- Milestone 6: diagnostics ------------------------------------------------
+
+expect_error("conversion error includes nested list path", function()
+  return lua2nix.render({ foo = { bar = { "ok", function() end } } })
+end, "foo.bar[2]")
+
+expect_error("conversion error includes mixed table path", function()
+  return lua2nix.render({ foo = { bar = { [1] = "x", extra = true } } })
+end, "foo.bar")
+
+expect_error("conversion error quotes non-identifier path", function()
+  return lua2nix.render({ foo = { ["not valid"] = function() end } })
+end, 'foo["not valid"]')
 
 print("all tests passed")

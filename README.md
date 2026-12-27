@@ -2,8 +2,8 @@
 
 Configure Nix systems from Lua.
 
-Current progress: **milestone 5** (modules, Lua imports, expression builders,
-flake wiring, packaging, `--check`, and rebuild helper). Lua runs as a
+Current progress: **milestone 6** (modules, Lua imports, expression builders,
+flake wiring, packaging, diagnostics, and test coverage). Lua runs as a
 config-time generator and emits a NixOS/Home Manager module.
 
 ## Usage
@@ -20,6 +20,9 @@ config-time generator and emits a NixOS/Home Manager module.
 
 ./bin/lua2nix examples/configuration.lua --check
 # verify the generated file is up to date without writing it
+
+printf 'return { services.openssh.enable = true }\n' | ./bin/lua2nix - -o -
+# read Lua from stdin; -o is required (use -o - for stdout)
 ```
 
 ## Example
@@ -142,6 +145,51 @@ and arrays. Loops/functions/conditionals in Lua run at generation time.
 The generated module format works for both NixOS and Home Manager. See
 `examples/home-manager.lua` and `examples/configuration.lua`.
 
+## Diagnostics and errors
+
+- Lua config runtime errors are reported with the input file (or `stdin`),
+  line number, and stack traceback.
+- Rendering/conversion errors include the Lua table path, for example:
+
+```text
+lua2nix: cannot convert Lua value at foo.bar[2]: cannot convert Lua value of type function to Nix
+```
+
+  Paths use `.name` for identifiers and `["..."]` for keys that are not plain
+  Nix identifiers.
+- Missing input files, missing output paths for stdin, and stale `--check`
+  output produce explicit errors and non-zero exit codes.
+- The CLI reads Lua from stdin with `-`; `-o` is required in that mode because
+  there is no input filename to derive an output path from.
+
+## Lua/Nix feature mapping
+
+| Lua / lua2nix | Generated Nix |
+| --- | --- |
+| strings, numbers, booleans | strings, integers/floats, booleans |
+| array table / `nix.list { ... }` | list `[ ... ]` |
+| string-keyed table / `nix.attrs { ... }` | attrset `{ ... }` |
+| `nix.null` | `null` |
+| `nix.path("./file.nix")` | path literal, rewritten relative to output |
+| `nix.arg("pkgs")` | `pkgs` (or `args.<name>` for extra args) |
+| `pkgs.git` / `pkgs["foo-bar"]` | `pkgs.git` / `pkgs.foo-bar` |
+| `lib.mkIf(cond, value)` | `lib.mkIf cond value` |
+| Lua `+`, `-`, `*`, `/`, unary `-`, `..` on symbolic values | Nix `+`, `-`, `*`, `/`, unary `-`, string `+` |
+| `nix.eq/ne/lt/le/gt/ge` | `==`, `!=`, `<`, `<=`, `>`, `>=` |
+| `nix.and_/or_/not_` | `&&`, `||`, `!` |
+| `nix.concat`, `nix.list_concat`, `nix.update` | `+`, `++`, `//` |
+| `nix.if_condition` / `nix.if_` | `if ... then ... else ...` |
+| `nix.fn("x", function(x) ... end)` | lambda `x: ...` |
+| table / list of module tables | module wrapper with `imports` |
+| `nix.import("file.lua")` / `require` | runs Lua at generation time (no Nix code emitted) |
+
+Escape hatches:
+
+- `nix.raw("...")` inserts raw Nix code when no builder exists yet.
+- `nix.arg("name")` accesses extra module arguments (`args.name`).
+- Plain Lua control flow, loops, functions, tables, and string work run at
+  generation time; Nix control flow is built only through `nix.*` helpers.
+
 ## Flake and rebuild workflow
 
 ### Default: pre-generated, committed Nix
@@ -213,11 +261,15 @@ generated files is more important than those tradeoffs.
 ## Tests
 
 ```sh
-lua tests/test.lua
-./tests/test_cli.sh
+./test
 ```
 
-The Lua tests cover the AST and renderer. The CLI test covers deterministic
-generation, `--check`, Lua imports, and the rebuild wrapper. Generated examples
-are also checked with `nix-instantiate --parse`, and a symbolic fixture is
-evaluated with dummy module arguments.
+`./test` runs the Lua unit tests on the current `lua` interpreter and on
+`lua5.4` when available (Nixpkgs' default Lua), then runs the CLI test script.
+The CLI tests cover deterministic generation, golden-file output
+(`tests/golden/symbolic.nix`), `--check`, stdin input, Lua imports, error
+diagnostics, and the rebuild wrapper. They also run generated Nix and repo Nix
+files through `nix-instantiate --parse` when `nix-instantiate` is available.
+
+For editor completion, `.luarc.json` configures Lua Language Server for Lua 5.4
+with the `lua/` library path.

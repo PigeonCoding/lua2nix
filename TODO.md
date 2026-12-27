@@ -79,17 +79,17 @@ from Lua values + symbolic Nix expressions.
   - [x] optional IFD mode (generate during Nix evaluation) with tradeoff docs
 - [x] Ensure generated files are deterministic for clean diffs
 
-## Milestone 6 — Diagnostics, testing, and polish
+## Milestone 6 — Diagnostics, testing, and polish (done)
 
-- [ ] Better Lua error messages with input file and stack trace
-- [ ] Conversion errors include attribute path (e.g. `foo.bar[2]`)
-- [ ] CLI handles stdin (`-`) and missing output consistently
-- [ ] Golden-file tests for generated Nix
-- [ ] Run generated Nix through `nix-instantiate --parse` in test script
-- [ ] Add test runner script (`make test` or `./test`)
-- [ ] Test on Lua 5.4 (Nixpkgs default) in addition to local Lua version
-- [ ] Add `.luarc.json` or type stubs for editor completion if useful
-- [ ] Document supported Lua/Nix feature mapping and escape hatches
+- [x] Better Lua error messages with input file and stack trace
+- [x] Conversion errors include attribute path (e.g. `foo.bar[2]`)
+- [x] CLI handles stdin (`-`) and missing output consistently
+- [x] Golden-file tests for generated Nix (`tests/golden/symbolic.nix`)
+- [x] Run generated Nix through `nix-instantiate --parse` in test script
+- [x] Add test runner script (`./test`)
+- [x] Test on Lua 5.4 (Nixpkgs default) in addition to local Lua version
+- [x] Add `.luarc.json` or type stubs for editor completion if useful
+- [x] Document supported Lua/Nix feature mapping and escape hatches
 
 ## Milestone 7 — Advanced / stretch
 

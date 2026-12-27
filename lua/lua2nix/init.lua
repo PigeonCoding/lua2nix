@@ -475,8 +475,23 @@ local function indent(level)
   return string.rep("  ", level)
 end
 
+local function join_attr_path(parent, key)
+  local path
+  if is_ident(key) and not keywords[key] then
+    path = parent == "" and key or ("." .. key)
+  else
+    path = "[" .. quote_string(key) .. "]"
+  end
+  return parent .. path
+end
+
+local function join_index_path(parent, index)
+  return parent .. "[" .. tostring(index) .. "]"
+end
+
 local emit_value
 local emit_atom
+local emit_value_inner
 
 local function emit_set_table(t, level, seen, force_set)
   if seen[t] then
@@ -500,14 +515,18 @@ local function emit_set_table(t, level, seen, force_set)
   end
   table.sort(keys)
 
+  local previous_path = seen.path or ""
   local lines = { "{" }
   for _, k in ipairs(keys) do
+    seen.path = join_attr_path(previous_path, k)
+    local rendered = emit_value(t[k], level + 1, seen)
     lines[#lines + 1] = indent(level + 1)
       .. attr_segment(k)
       .. " = "
-      .. emit_value(t[k], level + 1, seen)
+      .. rendered
       .. ";"
   end
+  seen.path = previous_path
   lines[#lines + 1] = indent(level) .. "}"
   seen[t] = nil
   return table.concat(lines, "\n")
@@ -531,10 +550,14 @@ local function emit_list_table(t, level, seen, context)
   end
 
   seen[t] = true
+  local previous_path = seen.path or ""
   local lines = { "[" }
   for i = 1, n do
-    lines[#lines + 1] = indent(level + 1) .. emit_atom(t[i], level + 1, seen)
+    seen.path = join_index_path(previous_path, i)
+    local rendered = emit_atom(t[i], level + 1, seen)
+    lines[#lines + 1] = indent(level + 1) .. rendered
   end
+  seen.path = previous_path
   lines[#lines + 1] = indent(level) .. "]"
   seen[t] = nil
   return table.concat(lines, "\n")
@@ -758,7 +781,7 @@ local function emit_node(node, level, seen)
   end
 end
 
-emit_value = function(v, level, seen)
+emit_value_inner = function(v, level, seen)
   if is_node(v) then
     return emit_node(v, level, seen)
   end
@@ -782,10 +805,29 @@ emit_value = function(v, level, seen)
   end
 end
 
+local conversion_path_prefix = "lua2nix: cannot convert Lua value at "
+
+emit_value = function(v, level, seen)
+  local ok, result = pcall(emit_value_inner, v, level, seen)
+  if ok then
+    return result
+  end
+  local msg = tostring(result)
+  if msg:sub(1, #conversion_path_prefix) == conversion_path_prefix then
+    error(msg, 0)
+  end
+  local cleaned = msg:gsub("^.-:%d+: ", "", 1)
+  local path = seen and seen.path or ""
+  if path ~= "" then
+    error(conversion_path_prefix .. path .. ": " .. cleaned, 0)
+  end
+  error(cleaned, 0)
+end
+
 -- Public rendering --------------------------------------------------------
 
 local function new_seen(opts)
-  local seen = {}
+  local seen = { path = "" }
   if opts then
     seen.input_dir = opts.input_dir
     seen.output_dir = opts.output_dir

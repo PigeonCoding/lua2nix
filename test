@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+LUA_BIN="${LUA:-lua}"
+"$LUA_BIN" tests/test.lua
+
+if [ "$LUA_BIN" != "lua5.4" ] && command -v lua5.4 >/dev/null 2>&1; then
+  lua5.4 tests/test.lua >/dev/null
+  echo "ok - Lua 5.4 compatibility"
+fi
+
+./tests/test_cli.sh
