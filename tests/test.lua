@@ -67,6 +67,9 @@ local pkgs = lua2nix.arg("pkgs")
 local lib = lua2nix.arg("lib")
 local config = lua2nix.arg("config")
 local inputs = lua2nix.arg("inputs")
+local num = lua2nix.arg("num")
+local prefix = lua2nix.arg("prefix")
+local suffix = lua2nix.arg("suffix")
 
 eq(lua2nix.render(lua2nix.arg("pkgs")), "pkgs\n", "arg uses direct formal param")
 eq(lua2nix.render(lua2nix.arg("config")), "config\n", "arg config")
@@ -137,13 +140,152 @@ expect_error("nix.list rejects attrset table", function()
   return lua2nix.render(lua2nix.list({ a = 1 }))
 end, "nix.list")
 
-expect_error("unsupported symbolic arithmetic", function()
-  return pkgs.foo + 1
-end, "symbolic Nix expression")
+-- Milestone 3: control flow and expressions ------------------------------
 
-expect_error("unsupported symbolic concat", function()
-  return pkgs.foo .. "x"
-end, "symbolic Nix expression")
+eq(lua2nix.render(num + 1), "args.num + 1\n", "symbolic addition")
+eq(lua2nix.render(1 + num), "1 + args.num\n", "literal plus symbolic addition")
+eq(lua2nix.render(num - 1), "args.num - 1\n", "symbolic subtraction")
+eq(lua2nix.render(num * 2), "args.num * 2\n", "symbolic multiplication")
+eq(lua2nix.render(num / 2), "args.num / 2\n", "symbolic division")
+eq(lua2nix.render(-num), "- args.num\n", "symbolic unary minus")
+eq(lua2nix.render(prefix .. "-suffix"), 'args.prefix + "-suffix"\n', "symbolic string concatenation")
+eq(lua2nix.render((num + 1) * 2), "(args.num + 1) * 2\n", "nested operator parentheses")
+expect_error("Lua < on symbolic rejected", function()
+  return num < 5
+end, "comparison")
+
+expect_error("Lua <= on symbolic rejected", function()
+  return num <= 5
+end, "comparison")
+
+eq(lua2nix.render(lua2nix.eq(num, 5)), "args.num == 5\n", "nix.eq")
+eq(lua2nix.render(lua2nix.ne(num, 5)), "args.num != 5\n", "nix.ne")
+eq(lua2nix.render(lua2nix.lt(num, 5)), "args.num < 5\n", "nix.lt")
+eq(lua2nix.render(lua2nix.le(num, 5)), "args.num <= 5\n", "nix.le")
+eq(lua2nix.render(lua2nix.gt(num, 5)), "args.num > 5\n", "nix.gt")
+eq(lua2nix.render(lua2nix.ge(num, 5)), "args.num >= 5\n", "nix.ge")
+
+eq(
+  lua2nix.render(lua2nix.and_(lua2nix.gt(num, 0), lua2nix.lt(num, 10))),
+  "(args.num > 0) && (args.num < 10)\n",
+  "nix.and_"
+)
+eq(
+  lua2nix.render(lua2nix.or_(lua2nix.lt(num, 0), lua2nix.gt(num, 10))),
+  "(args.num < 0) || (args.num > 10)\n",
+  "nix.or_"
+)
+eq(lua2nix.render(lua2nix.not_(lua2nix.eq(num, 0))), "! (args.num == 0)\n", "nix.not_")
+
+eq(
+  lua2nix.render(lua2nix.if_condition(lua2nix.gt(num, 0), "positive", "negative")),
+  'if (args.num > 0) then "positive" else "negative"\n',
+  "nix.if_condition"
+)
+eq(lua2nix.render(lua2nix.if_(true, "a", "b")), 'if true then "a" else "b"\n', "nix.if_ alias")
+
+eq(
+  lua2nix.render(lua2nix.fn("x", function(x)
+    return x + 1
+  end)),
+  "x: x + 1\n",
+  "nix.fn single param"
+)
+eq(
+  lua2nix.render(lua2nix.fn({ "a", "b" }, function(a, b)
+    return a * b
+  end)),
+  "a: b: a * b\n",
+  "nix.fn param array"
+)
+eq(
+  lua2nix.render(lua2nix.fn("a", "b", function(a, b)
+    return a + b
+  end)),
+  "a: b: a + b\n",
+  "nix.fn variadic param names"
+)
+eq(
+  lua2nix.render(lua2nix.fn("x", function(x)
+    return x + 1
+  end)(num)),
+  "(x: x + 1) args.num\n",
+  "nix.fn immediately applied"
+)
+eq(
+  lua2nix.render(lua2nix.fn("x", function(x)
+    return x.foo
+  end)),
+  "x: x.foo\n",
+  "selection on lambda parameter"
+)
+eq(
+  lua2nix.render(lua2nix.fn("f", function(f)
+    return f(1)
+  end)),
+  "f: f 1\n",
+  "calling lambda parameter"
+)
+eq(
+  lua2nix.render(lua2nix.list({ lua2nix.fn("x", function(x) return x end) })),
+  "[\n  (x: x)\n]\n",
+  "lambda parenthesized in list"
+)
+eq(
+  lua2nix.render(lua2nix.list({ lua2nix.if_condition(true, 1, 2) })),
+  "[\n  (if true then 1 else 2)\n]\n",
+  "if parenthesized in list"
+)
+eq(
+  lua2nix.render(lua2nix.list({ num + 1 })),
+  "[\n  (args.num + 1)\n]\n",
+  "operator parenthesized in list"
+)
+eq(
+  lua2nix.render(lib.mkIf(lua2nix.gt(num, 0), 1)),
+  "lib.mkIf (args.num > 0) 1\n",
+  "operator parenthesized in function argument"
+)
+
+eq(
+  lua2nix.render(lua2nix.concat(prefix, "-suffix")),
+  'args.prefix + "-suffix"\n',
+  "nix.concat two args"
+)
+eq(
+  lua2nix.render(lua2nix.concat(prefix, "-", suffix)),
+  '(args.prefix + "-") + args.suffix\n',
+  "nix.concat three args"
+)
+eq(
+  lua2nix.render(lua2nix.list_concat(lua2nix.arg("a"), lua2nix.arg("b"))),
+  "args.a ++ args.b\n",
+  "nix.list_concat"
+)
+eq(
+  lua2nix.render(lua2nix.list_concat(lua2nix.list({ 1 }), lua2nix.list({ 2 }))),
+  "[\n  1\n] ++ [\n  2\n]\n",
+  "nix.list_concat lists"
+)
+eq(
+  lua2nix.render(lua2nix.update(lua2nix.arg("a"), lua2nix.arg("b"))),
+  "args.a // args.b\n",
+  "nix.update"
+)
+
+expect_error("unsupported symbolic modulo", function()
+  return num % 2
+end, "not supported")
+
+expect_error("unsupported symbolic length", function()
+  return #num
+end, "not supported")
+
+expect_error("invalid nix.fn parameter name", function()
+  return lua2nix.fn("if", function(x)
+    return x
+  end)
+end, "invalid Nix parameter name")
 
 expect_error("symbolic zero-arg call rejected", function()
   return pkgs.foo()

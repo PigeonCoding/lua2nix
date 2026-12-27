@@ -40,20 +40,20 @@ from Lua values + symbolic Nix expressions.
 - [x] Tests for symbolic refs/selection/application/raw/path
 - [x] Evaluate generated module with dummy Nix module args using `nix-instantiate --eval`
 
-## Milestone 3 — Control flow and expressions
+## Milestone 3 — Control flow and expressions (done)
 
-- [ ] `nix.if_condition(cond, then_value, else_value)`
-- [ ] `nix.fn("arg", function(arg) ... end)` for Nix lambdas (curried params)
-- [ ] Symbolic binary ops: `+`, `-`, `*`, `/`
-- [ ] Symbolic comparisons: `nix.eq`, `nix.ne`, `nix.lt`, `nix.le`, `nix.gt`, `nix.ge`
-- [ ] Symbolic boolean ops: `nix.and_`, `nix.or_`, `nix.not_`
-- [ ] Symbolic string concatenation (`+` via Lua `..` or helper)
-- [ ] Symbolic list concatenation (`++`) helper
-- [ ] Symbolic attrset update (`//`) helper
-- [ ] Document that Lua `and`/`or`/`not`/`==` are generation-time only
-- [ ] Convenience wrappers for common module helpers (`mkIf`, `mkDefault`, etc.) if useful
-- [ ] Rendering parentheses/precedence for operators, conditionals, and lambdas
-- [ ] Tests for lambdas, if, operators, list/attrset ops
+- [x] `nix.if_condition(cond, then_value, else_value)` (alias `nix.if_`)
+- [x] `nix.fn("arg", function(arg) ... end)` for Nix lambdas (curried params)
+- [x] Symbolic binary ops: `+`, `-`, `*`, `/`
+- [x] Symbolic comparisons: `nix.eq`, `nix.ne`, `nix.lt`, `nix.le`, `nix.gt`, `nix.ge`
+- [x] Symbolic boolean ops: `nix.and_`, `nix.or_`, `nix.not_`
+- [x] Symbolic string concatenation (`+` via Lua `..` or helper)
+- [x] Symbolic list concatenation (`++`) helper (`nix.list_concat`)
+- [x] Symbolic attrset update (`//`) helper (`nix.update`)
+- [x] Document that Lua `and`/`or`/`not`/`==`/`<` are generation-time only
+- [x] Convenience wrappers for common module helpers (`lib.mkIf` etc. already work through symbolic proxies)
+- [x] Rendering parentheses/precedence for operators, conditionals, and lambdas
+- [x] Tests for lambdas, if, operators, list/attrset ops
 
 ## Milestone 4 — Modules, imports, and files
 

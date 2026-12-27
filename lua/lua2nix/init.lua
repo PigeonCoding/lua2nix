@@ -2,6 +2,7 @@
 -- Milestone 1: concrete Lua values -> Nix attrset/list/primitive.
 -- Milestone 2: symbolic Nix expressions (args, selection, application, raw,
 -- paths, explicit lists/attrs, null).
+-- Milestone 3: control flow and expressions (lambdas, conditionals, operators).
 
 local M = {}
 
@@ -119,19 +120,62 @@ node_mt.__tostring = function()
   return "<lua2nix symbolic expression>"
 end
 
+local function binary_op(op, a, b)
+  return make_node("op", { op = op, operands = pack(a, b) })
+end
+
+local function unary_op(op, a)
+  return make_node("op", { op = op, operands = pack(a) })
+end
+
+node_mt.__add = function(a, b)
+  return binary_op("+", a, b)
+end
+
+node_mt.__sub = function(a, b)
+  return binary_op("-", a, b)
+end
+
+node_mt.__mul = function(a, b)
+  return binary_op("*", a, b)
+end
+
+node_mt.__div = function(a, b)
+  return binary_op("/", a, b)
+end
+
+node_mt.__unm = function(a)
+  return unary_op("-", a)
+end
+
+-- Lua's `..` maps to Nix `+`, which concatenates strings.
+node_mt.__concat = function(a, b)
+  return binary_op("+", a, b)
+end
+
+local function comparison_error()
+  error(
+    "lua2nix: Lua comparison operators on symbolic Nix expressions are not supported; use nix.eq/ne/lt/le/gt/ge",
+    2
+  )
+end
+
+-- Lua coerces comparison metamethod results to booleans, so these must not
+-- return symbolic nodes. Use nix.lt/le/gt/ge/eq/ne instead.
+node_mt.__lt = comparison_error
+node_mt.__le = comparison_error
+
 local unsupported_ops = {
-  __add = "+",
-  __sub = "-",
-  __mul = "*",
-  __div = "/",
   __idiv = "//",
   __mod = "%",
   __pow = "^",
-  __unm = "unary -",
-  __concat = "..",
-  __lt = "<",
-  __le = "<=",
   __len = "#",
+  __band = "&",
+  __bor = "|",
+  __bxor = "~",
+  __bnot = "~",
+  __shl = "<<",
+  __shr = ">>",
 }
 
 for metamethod, op in pairs(unsupported_ops) do
@@ -140,11 +184,13 @@ for metamethod, op in pairs(unsupported_ops) do
     error(
       "lua2nix: Lua operator '"
         .. symbol
-        .. "' on a symbolic Nix expression is not supported yet; use nix.raw(...) or wait for milestone 3",
+        .. "' on a symbolic Nix expression is not supported yet; use nix.raw(...)",
       2
     )
   end
 end
+
+local unpack_values = table.unpack or unpack
 
 local function valid_arg_name(name)
   return type(name) == "string" and name ~= ""
@@ -201,6 +247,126 @@ function M.attrs(value)
     error("nix.attrs expects a Lua table", 2)
   end
   return make_node("attrs", { value = value })
+end
+
+function M.if_condition(condition, then_value, else_value)
+  return make_node("if", {
+    condition = condition,
+    then_value = then_value,
+    else_value = else_value,
+  })
+end
+
+M.if_ = M.if_condition
+
+function M.fn(...)
+  local args = pack(...)
+  if args.n < 2 then
+    error("nix.fn expects parameter name(s) and a callback function", 2)
+  end
+  local callback = args[args.n]
+  if type(callback) ~= "function" then
+    error("nix.fn: last argument must be a Lua function", 2)
+  end
+
+  local names = {}
+  if args.n == 2 and type(args[1]) == "table" and not is_node(args[1]) then
+    local param_list = args[1]
+    local count = 0
+    local max_key = 0
+    for k in pairs(param_list) do
+      if type(k) ~= "number" or k < 1 or k ~= math.floor(k) then
+        error("nix.fn: parameter list must be an array table", 2)
+      end
+      count = count + 1
+      if k > max_key then
+        max_key = k
+      end
+    end
+    if count == 0 or count ~= max_key then
+      error("nix.fn: parameter list must be a non-empty array table", 2)
+    end
+    for i = 1, max_key do
+      names[#names + 1] = param_list[i]
+    end
+  else
+    for i = 1, args.n - 1 do
+      names[#names + 1] = args[i]
+    end
+  end
+
+  for _, name in ipairs(names) do
+    if type(name) ~= "string" or not is_ident(name) or keywords[name] then
+      error("nix.fn: invalid Nix parameter name: " .. tostring(name), 2)
+    end
+  end
+
+  local param_nodes = {}
+  for i, name in ipairs(names) do
+    param_nodes[i] = make_node("param", { name = name })
+  end
+  local body = callback(unpack_values(param_nodes, 1, #param_nodes))
+  return make_node("lambda", { params = names, body = body })
+end
+
+function M.eq(a, b)
+  return binary_op("==", a, b)
+end
+
+function M.ne(a, b)
+  return binary_op("!=", a, b)
+end
+
+function M.lt(a, b)
+  return binary_op("<", a, b)
+end
+
+function M.le(a, b)
+  return binary_op("<=", a, b)
+end
+
+function M.gt(a, b)
+  return binary_op(">", a, b)
+end
+
+function M.ge(a, b)
+  return binary_op(">=", a, b)
+end
+
+function M.and_(a, b)
+  return binary_op("&&", a, b)
+end
+
+function M.or_(a, b)
+  return binary_op("||", a, b)
+end
+
+function M.not_(a)
+  return unary_op("!", a)
+end
+
+local function fold_op(op, helper_name, ...)
+  local values = pack(...)
+  if values.n < 2 then
+    error("nix." .. helper_name .. " expects at least two arguments", 2)
+  end
+  local result = values[1]
+  for i = 2, values.n do
+    result = binary_op(op, result, values[i])
+  end
+  return result
+end
+
+function M.concat(...)
+  return fold_op("+", "concat", ...)
+end
+
+function M.list_concat(...)
+  return fold_op("++", "list_concat", ...)
+end
+
+function M.update(...)
+  return fold_op("//", "update", ...)
 end
 
 -- Rendering ---------------------------------------------------------------
@@ -327,7 +493,7 @@ end
 local function needs_parens_as_select_base(v)
   if is_node(v) then
     local kind = node_data[v].kind
-    return not (kind == "arg" or kind == "select")
+    return not (kind == "arg" or kind == "select" or kind == "param")
   end
   return true
 end
@@ -344,7 +510,7 @@ end
 local function needs_parens_as_fn(v)
   if is_node(v) then
     local kind = node_data[v].kind
-    return not (kind == "arg" or kind == "select" or kind == "apply")
+    return not (kind == "arg" or kind == "select" or kind == "param" or kind == "apply")
   end
   return true
 end
@@ -363,10 +529,17 @@ local function emit_apply(node, level, seen)
   return table.concat(parts, " ")
 end
 
+local compound_atom_kinds = {
+  apply = true,
+  raw = true,
+  op = true,
+  ["if"] = true,
+  lambda = true,
+}
+
 local function needs_parens_as_atom(v)
   if is_node(v) then
-    local kind = node_data[v].kind
-    return kind == "raw" or kind == "apply"
+    return compound_atom_kinds[node_data[v].kind] == true
   end
   return false
 end
@@ -379,6 +552,40 @@ emit_atom = function(v, level, seen)
   return s
 end
 
+local function emit_op(node, level, seen)
+  local d = node_data[node]
+  local operands = d.operands
+  if operands.n == 1 then
+    return d.op .. " " .. emit_atom(operands[1], level, seen)
+  elseif operands.n == 2 then
+    return emit_atom(operands[1], level, seen)
+      .. " "
+      .. d.op
+      .. " "
+      .. emit_atom(operands[2], level, seen)
+  end
+  error("invalid Nix operator operand count: " .. tostring(operands.n))
+end
+
+local function emit_if(node, level, seen)
+  local d = node_data[node]
+  return "if "
+    .. emit_atom(d.condition, level, seen)
+    .. " then "
+    .. emit_atom(d.then_value, level, seen)
+    .. " else "
+    .. emit_atom(d.else_value, level, seen)
+end
+
+local function emit_lambda(node, level, seen)
+  local d = node_data[node]
+  local prefix = {}
+  for _, name in ipairs(d.params) do
+    prefix[#prefix + 1] = name .. ":"
+  end
+  return table.concat(prefix, " ") .. " " .. emit_value(d.body, level, seen)
+end
+
 local function emit_node(node, level, seen)
   local d = node_data[node]
   local kind = d.kind
@@ -388,6 +595,14 @@ local function emit_node(node, level, seen)
     return emit_select(node, level, seen)
   elseif kind == "apply" then
     return emit_apply(node, level, seen)
+  elseif kind == "param" then
+    return d.name
+  elseif kind == "op" then
+    return emit_op(node, level, seen)
+  elseif kind == "if" then
+    return emit_if(node, level, seen)
+  elseif kind == "lambda" then
+    return emit_lambda(node, level, seen)
   elseif kind == "raw" then
     return d.code
   elseif kind == "path" then
