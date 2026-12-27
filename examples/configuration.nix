@@ -6,10 +6,21 @@
         canTouchEfiVariables = true;
       };
       systemd-boot = {
-        enable = true;
+        enable = lib.mkDefault true;
       };
     };
   };
+  environment = {
+    systemPackages = [
+      pkgs.firefox
+      pkgs.git
+      pkgs.neovim
+      pkgs.ripgrep
+    ];
+  };
+  imports = [
+    ./hardware-configuration.nix
+  ];
   networking = {
     hostName = "pigeon";
     networkmanager = {

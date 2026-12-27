@@ -23,22 +23,22 @@ from Lua values + symbolic Nix expressions.
 - [x] Basic Lua unit tests
 - [x] Validate generated example with `nix-instantiate --parse`
 
-## Milestone 2 — Symbolic Nix values
+## Milestone 2 — Symbolic Nix values (done)
 
-- [ ] Nix expression AST node representation
-- [ ] `nix.arg(name)` for module arguments (`config`, `lib`, `pkgs`, `inputs`, ...)
-- [ ] Module wrapper handling for arbitrary extra args via `@args`
-- [ ] Symbolic attribute selection: `pkgs.git`, `pkgs["foo-bar"]`
-- [ ] Symbolic function application: `lib.mkIf(cond, value)`, `pkgs.stdenv.mkDerivation{...}`
-- [ ] `nix.raw(code)` escape hatch
-- [ ] `nix.path("./relative/file.nix")` for Nix path literals
-- [ ] `nix.null` explicit Nix `null` value
-- [ ] `nix.list{...}` explicit list constructor (needed for empty list)
-- [ ] `nix.attrs{...}` explicit attrset constructor
-- [ ] Rendering parentheses/precedence for selection, application, ops, lambdas
-- [ ] Disallow accidental Lua operations on symbolic nodes where unsupported
-- [ ] Tests for symbolic refs/selection/application/raw/path
-- [ ] Evaluate generated module with dummy Nix module args using `nix-instantiate --eval`
+- [x] Nix expression AST node representation
+- [x] `nix.arg(name)` for module arguments (`config`, `lib`, `pkgs`, `inputs`, ...)
+- [x] Module wrapper handling for arbitrary extra args via `@args`
+- [x] Symbolic attribute selection: `pkgs.git`, `pkgs["foo-bar"]`
+- [x] Symbolic function application: `lib.mkIf(cond, value)`, `pkgs.stdenv.mkDerivation{...}`
+- [x] `nix.raw(code)` escape hatch
+- [x] `nix.path("./relative/file.nix")` for Nix path literals
+- [x] `nix.null` explicit Nix `null` value
+- [x] `nix.list{...}` explicit list constructor (needed for empty list)
+- [x] `nix.attrs{...}` explicit attrset constructor
+- [x] Rendering parentheses/precedence for selection and application
+- [x] Disallow accidental Lua operations on symbolic nodes where unsupported
+- [x] Tests for symbolic refs/selection/application/raw/path
+- [x] Evaluate generated module with dummy Nix module args using `nix-instantiate --eval`
 
 ## Milestone 3 — Control flow and expressions
 
@@ -52,6 +52,7 @@ from Lua values + symbolic Nix expressions.
 - [ ] Symbolic attrset update (`//`) helper
 - [ ] Document that Lua `and`/`or`/`not`/`==` are generation-time only
 - [ ] Convenience wrappers for common module helpers (`mkIf`, `mkDefault`, etc.) if useful
+- [ ] Rendering parentheses/precedence for operators, conditionals, and lambdas
 - [ ] Tests for lambdas, if, operators, list/attrset ops
 
 ## Milestone 4 — Modules, imports, and files
