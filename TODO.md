@@ -1,0 +1,114 @@
+# TODO
+
+Goal: configure a Nix system (NixOS, Home Manager, and optionally flake-level
+config) from Lua by running Lua as a config-time generator and emitting Nix
+expressions/modules.
+
+Approach: execute real Lua (no Lua interpreter in Nix eval) and build a Nix AST
+from Lua values + symbolic Nix expressions.
+
+## Milestone 1 — Concrete values to Nix (done)
+
+- [x] Lua string -> Nix string with escaping (`\"`, `\\`, `\n`, `\t`, `${`)
+- [x] Lua number -> Nix int/float (reject NaN/inf)
+- [x] Lua boolean -> Nix boolean
+- [x] Lua nested table -> Nix attrset with sorted keys
+- [x] Lua contiguous array table -> Nix list
+- [x] Reject mixed array/attribute tables
+- [x] Reject sparse array-like tables
+- [x] Reject cyclic tables
+- [x] Quote non-identifier / keyword attr names
+- [x] Wrap returned table as `{ config, lib, pkgs, ... }@args: ...`
+- [x] CLI: `bin/lua2nix <file.lua>` writes `<file>.nix` or `-o -` to stdout
+- [x] Basic Lua unit tests
+- [x] Validate generated example with `nix-instantiate --parse`
+
+## Milestone 2 — Symbolic Nix values
+
+- [ ] Nix expression AST node representation
+- [ ] `nix.arg(name)` for module arguments (`config`, `lib`, `pkgs`, `inputs`, ...)
+- [ ] Module wrapper handling for arbitrary extra args via `@args`
+- [ ] Symbolic attribute selection: `pkgs.git`, `pkgs["foo-bar"]`
+- [ ] Symbolic function application: `lib.mkIf(cond, value)`, `pkgs.stdenv.mkDerivation{...}`
+- [ ] `nix.raw(code)` escape hatch
+- [ ] `nix.path("./relative/file.nix")` for Nix path literals
+- [ ] `nix.null` explicit Nix `null` value
+- [ ] `nix.list{...}` explicit list constructor (needed for empty list)
+- [ ] `nix.attrs{...}` explicit attrset constructor
+- [ ] Rendering parentheses/precedence for selection, application, ops, lambdas
+- [ ] Disallow accidental Lua operations on symbolic nodes where unsupported
+- [ ] Tests for symbolic refs/selection/application/raw/path
+- [ ] Evaluate generated module with dummy Nix module args using `nix-instantiate --eval`
+
+## Milestone 3 — Control flow and expressions
+
+- [ ] `nix.if_condition(cond, then_value, else_value)`
+- [ ] `nix.fn("arg", function(arg) ... end)` for Nix lambdas (curried params)
+- [ ] Symbolic binary ops: `+`, `-`, `*`, `/`
+- [ ] Symbolic comparisons: `nix.eq`, `nix.ne`, `nix.lt`, `nix.le`, `nix.gt`, `nix.ge`
+- [ ] Symbolic boolean ops: `nix.and_`, `nix.or_`, `nix.not_`
+- [ ] Symbolic string concatenation (`+` via Lua `..` or helper)
+- [ ] Symbolic list concatenation (`++`) helper
+- [ ] Symbolic attrset update (`//`) helper
+- [ ] Document that Lua `and`/`or`/`not`/`==` are generation-time only
+- [ ] Convenience wrappers for common module helpers (`mkIf`, `mkDefault`, etc.) if useful
+- [ ] Tests for lambdas, if, operators, list/attrset ops
+
+## Milestone 4 — Modules, imports, and files
+
+- [ ] Support returning multiple Nix modules from one Lua file
+- [ ] Support `nix.module(body)` explicit wrapper
+- [ ] Support importing other Lua modules/files at generation time
+- [ ] Generated `imports = [ ... ]` with Nix paths
+- [ ] Resolve `nix.path` values relative to the Lua config/output file
+- [ ] Home Manager module output option/example
+- [ ] NixOS module output example with `hardware-configuration.nix`
+- [ ] Support `inputs` from flakes via `specialArgs`/`extraSpecialArgs`
+- [ ] Optional: generate flake-level config/hosts list from Lua
+- [ ] Optional: generate `flake.nix` pieces or document manual flake wiring
+
+## Milestone 5 — Flake / rebuild integration
+
+- [ ] Example `flake.nix` importing generated Nix module
+- [ ] Provide Nix package/shell for Lua runtime + lua2nix
+- [ ] CLI option to check generated output is up to date (`--check`)
+- [ ] Rebuild wrapper that runs lua2nix before `nixos-rebuild`/home-manager
+- [ ] Decide and document workflow:
+  - [ ] pre-generated/committed `.nix` output (default, simple, pure flake)
+  - [ ] optional IFD mode (generate during Nix evaluation) with tradeoff docs
+- [ ] Ensure generated files are deterministic for clean diffs
+
+## Milestone 6 — Diagnostics, testing, and polish
+
+- [ ] Better Lua error messages with input file and stack trace
+- [ ] Conversion errors include attribute path (e.g. `foo.bar[2]`)
+- [ ] CLI handles stdin (`-`) and missing output consistently
+- [ ] Golden-file tests for generated Nix
+- [ ] Run generated Nix through `nix-instantiate --parse` in test script
+- [ ] Add test runner script (`make test` or `./test`)
+- [ ] Test on Lua 5.4 (Nixpkgs default) in addition to local Lua version
+- [ ] Add `.luarc.json` or type stubs for editor completion if useful
+- [ ] Document supported Lua/Nix feature mapping and escape hatches
+
+## Milestone 7 — Advanced / stretch
+
+- [ ] `nix.fn` with attrset-pattern arguments
+- [ ] `nix.let` / `nix.with` raw AST builders
+- [ ] Nix string interpolation helper with embedded expressions
+- [ ] Nix `rec` attrsets support
+- [ ] `inherit` emission support
+- [ ] Nix derivation/package helper DSL on top of `pkgs.stdenv.mkDerivation`
+- [ ] Overlay helpers using `nix.fn("final", ...)` / `prev`
+- [ ] Dynamic attribute names (`nix.dynamic_key(expr)`)
+- [ ] Source maps / line references to original Lua file in generated Nix comments
+- [ ] Pretty-printer options (compact vs expanded)
+- [ ] Nix formatting integration (`nixfmt`/`alejandra`) optional
+- [ ] Lua config modules with helper libraries and documented patterns
+
+## Explicitly out of scope
+
+- Running a Lua interpreter inside pure Nix evaluation
+- Faithful translation of arbitrary Lua programs
+- Lua `io`, `os`, `debug`, `coroutine`, `goto`, FFI, metatables, or dynamic `load`
+- Translating Lua stdlib/pattern matching to Nix language semantics
+- Reimplementing Nixpkgs/module system in Lua; Lua generates Nix and Nix does the Nix work
