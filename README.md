@@ -2,9 +2,9 @@
 
 Configure Nix systems from Lua.
 
-Current progress: **milestone 4** (modules, multiple modules, Lua imports, and
-path resolution). Lua runs as a config-time generator and emits a NixOS/Home
-Manager module.
+Current progress: **milestone 5** (modules, Lua imports, expression builders,
+flake wiring, packaging, `--check`, and rebuild helper). Lua runs as a
+config-time generator and emits a NixOS/Home Manager module.
 
 ## Usage
 
@@ -17,6 +17,9 @@ Manager module.
 
 ./bin/lua2nix examples/configuration.lua -o -
 # print Nix to stdout
+
+./bin/lua2nix examples/configuration.lua --check
+# verify the generated file is up to date without writing it
 ```
 
 ## Example
@@ -139,11 +142,68 @@ and arrays. Loops/functions/conditionals in Lua run at generation time.
 The generated module format works for both NixOS and Home Manager. See
 `examples/home-manager.lua` and `examples/configuration.lua`.
 
+## Flake and rebuild workflow
+
+### Default: pre-generated, committed Nix
+
+The default and recommended workflow is to generate Nix files with Lua and
+commit them next to their Lua sources. Nix evaluation stays pure and fast; Lua
+is only needed when regenerating the `.nix` files.
+
+- `flake.nix` in this repo is a working example: it imports
+  `examples/configuration.nix` as `nixosConfigurations.example`, passes flake
+  inputs via `specialArgs = { inherit inputs; };`, and also exposes
+  `packages.default` and `devShells.default`.
+- `examples/hardware-configuration.nix` is a placeholder; replace it with a
+  real hardware configuration before rebuilding a machine.
+- Generated output is deterministic (attribute keys are sorted, no timestamps
+  are emitted), so unchanged Lua produces no diff. Use `lua2nix --check` in CI
+  or pre-commit to catch stale generated files.
+- Rebuild with the wrapper so the generated module is refreshed first:
+
+```sh
+# NixOS
+./bin/lua2nix-rebuild examples/configuration.lua -- nixos-rebuild switch --flake .#example
+
+# Home Manager (with your own flake defining the home configuration)
+./bin/lua2nix examples/home-manager.lua -o path/to/home-manager.nix
+./bin/lua2nix-rebuild examples/home-manager.lua -o path/to/home-manager.nix -- \
+  home-manager switch --flake .#pigeon
+```
+
+The wrapper defaults to `nixos-rebuild switch --flake .` when no command is
+given after `--`.
+
+### Packaging and development shell
+
+The repo provides a Nix package and shell:
+
+```sh
+nix build .#default       # or: nix-build -E 'with import <nixpkgs> {}; callPackage ./package.nix {}'
+nix develop               # or: nix-shell
+```
+
+`package.nix` installs the Lua module and CLI, and wraps `lua2nix` with a Lua
+runtime in `PATH`. It does not require a Lua interpreter during Nix evaluation
+of the generated module.
+
+### Optional IFD mode (not enabled by default)
+
+An alternative is import-from-derivation: build a derivation that runs
+`lua2nix` during Nix evaluation and `import` its generated output. This is
+intentionally **not** the default. It requires
+`allow-import-from-derivation = true`, adds a build step and Lua runtime to
+evaluation, makes evaluation/rebuilds slower and harder to debug, and means
+pure flake evaluation depends on a build. Pre-generated files are simpler,
+faster, inspectable in diffs, and pure; use IFD only if avoiding committed
+generated files is more important than those tradeoffs.
+
 ## Current limitations
 
 - No `%`, `^`, `//`, bitwise, or length operators on symbolic values.
 - `nix.fn` only supports curried identifier parameters, not attrset patterns.
 - No Nix string interpolation helper / `let` / `with` / `rec` builders yet.
+- IFD generation is not implemented; the default is pre-generated `.nix` files.
 - Tables with both integer and string keys are rejected.
 - Empty tables become Nix attribute sets `{ }`; use `nix.list({})` for an empty
   list.
@@ -154,7 +214,10 @@ The generated module format works for both NixOS and Home Manager. See
 
 ```sh
 lua tests/test.lua
+./tests/test_cli.sh
 ```
 
-The generated examples are also checked with `nix-instantiate --parse`, and a
-symbolic fixture is evaluated with dummy module arguments.
+The Lua tests cover the AST and renderer. The CLI test covers deterministic
+generation, `--check`, Lua imports, and the rebuild wrapper. Generated examples
+are also checked with `nix-instantiate --parse`, and a symbolic fixture is
+evaluated with dummy module arguments.

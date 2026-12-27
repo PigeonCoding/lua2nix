@@ -68,16 +68,16 @@ from Lua values + symbolic Nix expressions.
 - [ ] Optional: generate flake-level config/hosts list from Lua (manual flake wiring documented)
 - [x] Optional: document manual flake wiring (see Milestone 5)
 
-## Milestone 5 — Flake / rebuild integration
+## Milestone 5 — Flake / rebuild integration (done)
 
-- [ ] Example `flake.nix` importing generated Nix module
-- [ ] Provide Nix package/shell for Lua runtime + lua2nix
-- [ ] CLI option to check generated output is up to date (`--check`)
-- [ ] Rebuild wrapper that runs lua2nix before `nixos-rebuild`/home-manager
-- [ ] Decide and document workflow:
-  - [ ] pre-generated/committed `.nix` output (default, simple, pure flake)
-  - [ ] optional IFD mode (generate during Nix evaluation) with tradeoff docs
-- [ ] Ensure generated files are deterministic for clean diffs
+- [x] Example `flake.nix` importing generated Nix module
+- [x] Provide Nix package/shell for Lua runtime + lua2nix (`package.nix`, `shell.nix`, flake outputs)
+- [x] CLI option to check generated output is up to date (`--check`)
+- [x] Rebuild wrapper that runs lua2nix before `nixos-rebuild`/home-manager (`bin/lua2nix-rebuild`)
+- [x] Decide and document workflow:
+  - [x] pre-generated/committed `.nix` output (default, simple, pure flake)
+  - [x] optional IFD mode (generate during Nix evaluation) with tradeoff docs
+- [x] Ensure generated files are deterministic for clean diffs
 
 ## Milestone 6 — Diagnostics, testing, and polish
 

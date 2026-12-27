@@ -57,22 +57,27 @@ local lua2nix = require("lua2nix")
 
 local function usage()
   io.stderr:write([[
-Usage: lua2nix <config.lua> [-o <output.nix>]
+Usage: lua2nix <config.lua> [-o <output.nix>] [--check]
 
 Evaluates <config.lua> in Lua and writes a NixOS/Home Manager module.
 If -o is omitted, the output path is <config>.nix next to the input file.
 Use -o - to write to stdout.
+
+  --check   do not write; exit non-zero if the generated output differs or is missing
 ]])
 end
 
 local input
 local output
+local check = false
 local i = 1
 while i <= #arg do
   local a = arg[i]
   if a == "-h" or a == "--help" then
     usage()
     os.exit(0)
+  elseif a == "--check" or a == "-c" then
+    check = true
   elseif a == "-o" or a == "--output" then
     i = i + 1
     output = arg[i]
@@ -107,6 +112,10 @@ if input ~= "-" then
   output = output or (input:gsub("%.lua$", "") .. ".nix")
 end
 
+if check and output == "-" then
+  io.stderr:write("lua2nix: --check cannot be used with stdout output\n")
+  os.exit(1)
+end
 if not output then
   io.stderr:write("lua2nix: no output path (use -o when reading from stdin)\n")
   os.exit(1)
@@ -142,6 +151,22 @@ end, debug.traceback)
 if not rendered_ok then
   io.stderr:write("lua2nix: " .. tostring(rendered) .. "\n")
   os.exit(1)
+end
+
+if check then
+  local existing_file, read_err = io.open(output, "rb")
+  if not existing_file then
+    io.stderr:write("lua2nix: " .. output .. " is out of date (cannot read: " .. tostring(read_err) .. ")\n")
+    os.exit(1)
+  end
+  local existing = existing_file:read("*a")
+  existing_file:close()
+  if existing ~= rendered then
+    io.stderr:write("lua2nix: " .. output .. " is out of date\n")
+    os.exit(1)
+  end
+  print(output .. " is up to date")
+  os.exit(0)
 end
 
 if output == "-" then
