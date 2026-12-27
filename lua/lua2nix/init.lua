@@ -4,6 +4,8 @@
 -- paths, explicit lists/attrs, null).
 -- Milestone 3: control flow and expressions (lambdas, conditionals, operators).
 -- Milestone 4: modules, multiple modules, and path resolution.
+-- Milestone 7: advanced AST builders (pattern lambdas, let/with, rec attrs,
+-- inheritance, interpolation, dynamic keys, and package/overlay helpers).
 
 local M = {}
 
@@ -40,8 +42,8 @@ local escapes = {
   ["\t"] = "\\t",
 }
 
-local function quote_string(s)
-  local out = { '"' }
+local function escape_string_content(s)
+  local out = {}
   local i = 1
   while i <= #s do
     local ch = s:sub(i, i)
@@ -53,12 +55,19 @@ local function quote_string(s)
       i = i + 1
     end
   end
-  out[#out + 1] = '"'
   return table.concat(out)
+end
+
+local function quote_string(s)
+  return '"' .. escape_string_content(s) .. '"'
 end
 
 local function is_ident(s)
   return s:match("^[A-Za-z_][A-Za-z0-9_'-]*$") ~= nil
+end
+
+local function valid_nix_param_name(name)
+  return type(name) == "string" and is_ident(name) and not keywords[name]
 end
 
 local function attr_segment(s)
@@ -95,6 +104,8 @@ local function make_node(kind, fields)
   node_data[n] = fields
   return n
 end
+
+local dynamic_key_seq = 0
 
 local function pack(...)
   return { n = select("#", ...), ... }
@@ -213,6 +224,15 @@ function M.arg(name)
   return make_node("arg", { name = name })
 end
 
+-- Reference an identifier bound by the surrounding Nix expression, such as a
+-- `nix.let` binding, a `nix.with` scope member, or a `rec` attrset attribute.
+function M.var(name)
+  if not valid_nix_param_name(name) then
+    error("nix.var expects a valid Nix identifier, got " .. tostring(name), 2)
+  end
+  return make_node("var", { name = name })
+end
+
 function M.raw(code)
   if type(code) ~= "string" then
     error("nix.raw expects a Nix expression string", 2)
@@ -307,6 +327,78 @@ function M.attrs(value)
   return make_node("attrs", { value = value })
 end
 
+function M.rec_attrs(value)
+  if value == nil then
+    value = {}
+  end
+  if type(value) ~= "table" or is_node(value) then
+    error("nix.rec_attrs expects a Lua table", 2)
+  end
+  return make_node("rec_attrs", { value = value })
+end
+
+M.rec = M.rec_attrs
+
+-- Inherit a binding from the surrounding Nix scope. Used as a value in an
+-- attrset or let binding: `{ pkgs = nix.inherit() }` emits `inherit pkgs;`,
+-- while `{ lib = nix.inherit(pkgs) }` emits `inherit (pkgs) lib;`.
+function M.inherit(source)
+  return make_node("inherit", { source = source })
+end
+
+-- Dynamic attribute name: used as a key in an attrset table:
+-- `{ [nix.dynamic_key(expr)] = value }` emits `{ ${expr} = value; }`.
+function M.dynamic_key(expr)
+  if expr == nil then
+    error("nix.dynamic_key expects a Nix expression", 2)
+  end
+  dynamic_key_seq = dynamic_key_seq + 1
+  return make_node("dynamic_key", { expr = expr, seq = dynamic_key_seq })
+end
+
+-- Build a Nix double-quoted string with interpolated expressions. String
+-- arguments are literal text; all other arguments are emitted as expressions
+-- inside `${...}`.
+function M.interpolate(...)
+  local values = pack(...)
+  if values.n == 0 then
+    error("nix.interpolate expects at least one argument", 2)
+  end
+  local parts = {}
+  for i = 1, values.n do
+    local v = values[i]
+    if type(v) == "string" then
+      parts[i] = { kind = "text", value = v }
+    elseif v == nil then
+      error("nix.interpolate does not accept nil; use nix.null for an explicit Nix null", 2)
+    else
+      parts[i] = { kind = "expr", value = v }
+    end
+  end
+  return make_node("interpolate", { parts = parts })
+end
+
+-- Nix `let bindings in body`. Binding values may be nix.inherit(...) markers.
+function M.let(bindings, body)
+  if type(bindings) ~= "table" or is_node(bindings) then
+    error("nix.let expects a table of bindings", 2)
+  end
+  if next(bindings) == nil then
+    error("nix.let expects at least one binding", 2)
+  end
+  return make_node("let", { bindings = bindings, body = body })
+end
+
+M.let_ = M.let
+
+-- Nix `with scope; body`.
+function M.with(scope, body)
+  if scope == nil then
+    error("nix.with expects a scope expression", 2)
+  end
+  return make_node("with", { scope = scope, body = body })
+end
+
 -- Explicit module wrapper. Useful inside import lists or when a file returns
 -- multiple modules.
 function M.module(body)
@@ -326,6 +418,12 @@ end
 
 M.if_ = M.if_condition
 
+local function is_fn_pattern_spec(v)
+  return type(v) == "table"
+    and not is_node(v)
+    and (v.params ~= nil or v.ellipsis ~= nil or v.bind ~= nil)
+end
+
 function M.fn(...)
   local args = pack(...)
   if args.n < 2 then
@@ -334,6 +432,126 @@ function M.fn(...)
   local callback = args[args.n]
   if type(callback) ~= "function" then
     error("nix.fn: last argument must be a Lua function", 2)
+  end
+
+  -- Attrset pattern lambda: nix.fn({ params = {...}, ellipsis = true, bind = "args" }, cb)
+  if args.n == 2 and is_fn_pattern_spec(args[1]) then
+    local spec = args[1]
+    for k in pairs(spec) do
+      if k ~= "params" and k ~= "ellipsis" and k ~= "bind" then
+        error("nix.fn: unknown pattern option: " .. tostring(k), 2)
+      end
+    end
+    if spec.ellipsis ~= nil and type(spec.ellipsis) ~= "boolean" then
+      error("nix.fn: pattern option 'ellipsis' must be a boolean", 2)
+    end
+    if spec.bind ~= nil and not valid_nix_param_name(spec.bind) then
+      error("nix.fn: invalid Nix bind name: " .. tostring(spec.bind), 2)
+    end
+
+    local raw_params = spec.params or {}
+    if type(raw_params) ~= "table" or is_node(raw_params) then
+      error("nix.fn: pattern 'params' must be an array table", 2)
+    end
+    local count = 0
+    local max_key = 0
+    for k in pairs(raw_params) do
+      if type(k) ~= "number" or k < 1 or k ~= math.floor(k) then
+        error("nix.fn: pattern 'params' must be an array table", 2)
+      end
+      count = count + 1
+      if k > max_key then
+        max_key = k
+      end
+    end
+    if count ~= max_key then
+      error("nix.fn: pattern 'params' must be a contiguous array table", 2)
+    end
+
+    local parsed = {}
+    local seen_names = {}
+    for i = 1, max_key do
+      local entry = raw_params[i]
+      local name, default, has_default
+      if type(entry) == "string" then
+        name = entry
+      elseif type(entry) == "table" and not is_node(entry) then
+        for k in pairs(entry) do
+          if k ~= "name" and k ~= "default" then
+            error("nix.fn: unknown field in pattern parameter: " .. tostring(k), 2)
+          end
+        end
+        name = entry.name
+        if entry.default ~= nil then
+          default = entry.default
+          has_default = true
+        end
+      else
+        error("nix.fn: pattern parameter #" .. i .. " must be a name or a table", 2)
+      end
+      if not valid_nix_param_name(name) then
+        error("nix.fn: invalid Nix parameter name: " .. tostring(name), 2)
+      end
+      if seen_names[name] then
+        error("nix.fn: duplicate pattern parameter: " .. name, 2)
+      end
+      seen_names[name] = true
+      parsed[i] = { name = name, default = default, has_default = has_default }
+    end
+
+    if spec.bind ~= nil and seen_names[spec.bind] then
+      error("nix.fn: bind name conflicts with pattern parameter: " .. spec.bind, 2)
+    end
+
+    local param_nodes = {}
+    local nodes_by_name = {}
+    for i, param in ipairs(parsed) do
+      local node = make_node("param", { name = param.name })
+      param_nodes[i] = node
+      nodes_by_name[param.name] = node
+    end
+    local bind_node
+    if spec.bind ~= nil then
+      bind_node = make_node("param", { name = spec.bind })
+    end
+
+    local pattern_params = {}
+    for i, param in ipairs(parsed) do
+      local default = param.default
+      if param.has_default and type(default) == "function" then
+        default = default(nodes_by_name)
+        if default == nil then
+          error(
+            "nix.fn: default for pattern parameter '"
+              .. param.name
+              .. "' returned nil; use nix.null",
+            2
+          )
+        end
+      end
+      pattern_params[i] = {
+        name = param.name,
+        default = default,
+        has_default = param.has_default,
+      }
+    end
+
+    local callback_args = {}
+    for i = 1, #param_nodes do
+      callback_args[#callback_args + 1] = param_nodes[i]
+    end
+    if bind_node then
+      callback_args[#callback_args + 1] = bind_node
+    end
+    local body = callback(unpack_values(callback_args, 1, #callback_args))
+    return make_node("lambda", {
+      pattern = {
+        params = pattern_params,
+        ellipsis = spec.ellipsis == true,
+        bind = spec.bind,
+      },
+      body = body,
+    })
   end
 
   local names = {}
@@ -363,7 +581,7 @@ function M.fn(...)
   end
 
   for _, name in ipairs(names) do
-    if type(name) ~= "string" or not is_ident(name) or keywords[name] then
+    if not valid_nix_param_name(name) then
       error("nix.fn: invalid Nix parameter name: " .. tostring(name), 2)
     end
   end
@@ -375,6 +593,33 @@ function M.fn(...)
   local body = callback(unpack_values(param_nodes, 1, #param_nodes))
   return make_node("lambda", { params = names, body = body })
 end
+
+-- Nixpkgs overlay shape: `final: prev: ...`.
+function M.overlay(callback)
+  if type(callback) ~= "function" then
+    error("nix.overlay expects a callback function", 2)
+  end
+  return M.fn("final", "prev", callback)
+end
+
+-- Convenience wrapper around `pkgs.stdenv.mkDerivation { ... }`.
+function M.mk_derivation(pkgs, attrs)
+  if not is_node(pkgs) then
+    error(
+      "nix.mk_derivation expects a symbolic pkgs expression (e.g. nix.arg(\"pkgs\"))",
+      2
+    )
+  end
+  if attrs == nil then
+    attrs = {}
+  end
+  if type(attrs) ~= "table" and not is_node(attrs) then
+    error("nix.mk_derivation expects an attrs table or expression", 2)
+  end
+  return pkgs.stdenv.mkDerivation(attrs)
+end
+
+M.mkDerivation = M.mk_derivation
 
 function M.eq(a, b)
   return binary_op("==", a, b)
@@ -438,9 +683,18 @@ end
 
 -- Rendering ---------------------------------------------------------------
 
+local function is_dynamic_key(v)
+  return is_node(v) and node_data[v].kind == "dynamic_key"
+end
+
+local function is_inherit_node(v)
+  return is_node(v) and node_data[v].kind == "inherit"
+end
+
 local function classify_table(t)
   local integer_count = 0
   local string_count = 0
+  local dynamic_count = 0
   local max_key = 0
   for k in pairs(t) do
     local kind = type(k)
@@ -454,12 +708,14 @@ local function classify_table(t)
       end
     elseif kind == "string" then
       string_count = string_count + 1
+    elseif kind == "table" and is_dynamic_key(k) then
+      dynamic_count = dynamic_count + 1
     else
       error("invalid table key type: " .. kind)
     end
   end
 
-  if integer_count > 0 and string_count > 0 then
+  if integer_count > 0 and (string_count > 0 or dynamic_count > 0) then
     error("cannot convert mixed array/attribute table to Nix")
   end
   if integer_count > 0 then
@@ -468,11 +724,15 @@ local function classify_table(t)
     end
     return "list", max_key
   end
-  return "set", string_count
+  return "set", string_count + dynamic_count
 end
 
-local function indent(level)
-  return string.rep("  ", level)
+local function indent(level, seen)
+  if seen and seen.compact then
+    return ""
+  end
+  local unit = seen and seen.indent or "  "
+  return string.rep(unit, level)
 end
 
 local function join_attr_path(parent, key)
@@ -492,6 +752,16 @@ end
 local emit_value
 local emit_atom
 local emit_value_inner
+
+local function emit_inherit(d, key, level, seen)
+  if type(key) ~= "string" or not is_ident(key) or keywords[key] then
+    error("nix.inherit requires an identifier attribute name, got " .. tostring(key), 0)
+  end
+  if d.source ~= nil then
+    return "inherit (" .. emit_value(d.source, level, seen) .. ") " .. key .. ";"
+  end
+  return "inherit " .. key .. ";"
+end
 
 local function emit_set_table(t, level, seen, force_set)
   if seen[t] then
@@ -513,22 +783,52 @@ local function emit_set_table(t, level, seen, force_set)
   for k in pairs(t) do
     keys[#keys + 1] = k
   end
-  table.sort(keys)
+  table.sort(keys, function(a, b)
+    local ta, tb = type(a), type(b)
+    if ta == tb then
+      if ta == "string" then
+        return a < b
+      end
+      return node_data[a].seq < node_data[b].seq
+    end
+    return ta == "string"
+  end)
 
   local previous_path = seen.path or ""
-  local lines = { "{" }
+  local entries = {}
   for _, k in ipairs(keys) do
-    seen.path = join_attr_path(previous_path, k)
-    local rendered = emit_value(t[k], level + 1, seen)
-    lines[#lines + 1] = indent(level + 1)
-      .. attr_segment(k)
-      .. " = "
-      .. rendered
-      .. ";"
+    local label
+    if type(k) == "string" then
+      label = attr_segment(k)
+      seen.path = join_attr_path(previous_path, k)
+    else
+      local dyn = node_data[k]
+      seen.path = previous_path
+      local expr_text = emit_value(dyn.expr, level + 1, seen)
+      label = "${" .. expr_text .. "}"
+      seen.path = previous_path .. "[" .. label .. "]"
+    end
+    local value = t[k]
+    if is_inherit_node(value) then
+      if type(k) ~= "string" then
+        error("nix.inherit cannot be used with a dynamic attribute name", 0)
+      end
+      entries[#entries + 1] = emit_inherit(node_data[value], k, level + 1, seen)
+    else
+      entries[#entries + 1] = label .. " = " .. emit_value(value, level + 1, seen) .. ";"
+    end
   end
   seen.path = previous_path
-  lines[#lines + 1] = indent(level) .. "}"
   seen[t] = nil
+
+  if seen.compact then
+    return "{ " .. table.concat(entries, " ") .. " }"
+  end
+  local lines = { "{" }
+  for _, entry in ipairs(entries) do
+    lines[#lines + 1] = indent(level + 1, seen) .. entry
+  end
+  lines[#lines + 1] = indent(level, seen) .. "}"
   return table.concat(lines, "\n")
 end
 
@@ -543,7 +843,7 @@ local function emit_list_table(t, level, seen, context)
   elseif shape == "set" and count == 0 then
     n = 0
   else
-    error(context .. " expects an array-like Lua table, got string keys")
+    error(context .. " expects an array-like Lua table, got attribute keys")
   end
   if n == 0 then
     return "[ ]"
@@ -551,15 +851,22 @@ local function emit_list_table(t, level, seen, context)
 
   seen[t] = true
   local previous_path = seen.path or ""
-  local lines = { "[" }
+  local entries = {}
   for i = 1, n do
     seen.path = join_index_path(previous_path, i)
-    local rendered = emit_atom(t[i], level + 1, seen)
-    lines[#lines + 1] = indent(level + 1) .. rendered
+    entries[i] = emit_atom(t[i], level + 1, seen)
   end
   seen.path = previous_path
-  lines[#lines + 1] = indent(level) .. "]"
   seen[t] = nil
+
+  if seen.compact then
+    return "[ " .. table.concat(entries, " ") .. " ]"
+  end
+  local lines = { "[" }
+  for i = 1, n do
+    lines[#lines + 1] = indent(level + 1, seen) .. entries[i]
+  end
+  lines[#lines + 1] = indent(level, seen) .. "]"
   return table.concat(lines, "\n")
 end
 
@@ -583,7 +890,7 @@ end
 local function needs_parens_as_select_base(v)
   if is_node(v) then
     local kind = node_data[v].kind
-    return not (kind == "arg" or kind == "select" or kind == "param")
+    return not (kind == "arg" or kind == "var" or kind == "select" or kind == "param")
   end
   return true
 end
@@ -600,7 +907,7 @@ end
 local function needs_parens_as_fn(v)
   if is_node(v) then
     local kind = node_data[v].kind
-    return not (kind == "arg" or kind == "select" or kind == "param" or kind == "apply")
+    return not (kind == "arg" or kind == "var" or kind == "select" or kind == "param" or kind == "apply")
   end
   return true
 end
@@ -626,6 +933,8 @@ local compound_atom_kinds = {
   ["if"] = true,
   lambda = true,
   module = true,
+  let = true,
+  with = true,
 }
 
 local function needs_parens_as_atom(v)
@@ -670,11 +979,94 @@ end
 
 local function emit_lambda(node, level, seen)
   local d = node_data[node]
+  if d.pattern then
+    local parts = {}
+    for _, param in ipairs(d.pattern.params) do
+      if param.has_default then
+        parts[#parts + 1] = param.name .. " ? " .. emit_atom(param.default, level, seen)
+      else
+        parts[#parts + 1] = param.name
+      end
+    end
+    if d.pattern.ellipsis then
+      parts[#parts + 1] = "..."
+    end
+    local pattern
+    if #parts == 0 then
+      pattern = "{ }"
+    else
+      pattern = "{ " .. table.concat(parts, ", ") .. " }"
+    end
+    if d.pattern.bind then
+      pattern = pattern .. "@" .. d.pattern.bind
+    end
+    return pattern .. ": " .. emit_value(d.body, level, seen)
+  end
+
   local prefix = {}
   for _, name in ipairs(d.params) do
     prefix[#prefix + 1] = name .. ":"
   end
   return table.concat(prefix, " ") .. " " .. emit_value(d.body, level, seen)
+end
+
+local function emit_let(node, level, seen)
+  local d = node_data[node]
+  local keys = {}
+  for k in pairs(d.bindings) do
+    if type(k) ~= "string" then
+      error("nix.let bindings must have string keys", 0)
+    end
+    keys[#keys + 1] = k
+  end
+  table.sort(keys)
+
+  local previous_path = seen.path or ""
+  local entries = {}
+  for _, k in ipairs(keys) do
+    seen.path = join_attr_path(previous_path, k)
+    local value = d.bindings[k]
+    if is_inherit_node(value) then
+      entries[#entries + 1] = emit_inherit(node_data[value], k, level + 1, seen)
+    else
+      entries[#entries + 1] = attr_segment(k) .. " = " .. emit_value(value, level + 1, seen) .. ";"
+    end
+  end
+  seen.path = previous_path
+  local body = emit_value(d.body, level, seen)
+
+  if seen.compact then
+    return "let " .. table.concat(entries, " ") .. " in " .. body
+  end
+  local lines = { "let" }
+  for _, entry in ipairs(entries) do
+    lines[#lines + 1] = indent(level + 1, seen) .. entry
+  end
+  lines[#lines + 1] = indent(level, seen) .. "in"
+  lines[#lines + 1] = indent(level, seen) .. body
+  return table.concat(lines, "\n")
+end
+
+local function emit_with(node, level, seen)
+  local d = node_data[node]
+  return "with "
+    .. emit_atom(d.scope, level, seen)
+    .. "; "
+    .. emit_value(d.body, level, seen)
+end
+
+local function emit_interpolate(node, level, seen)
+  local d = node_data[node]
+  local out = { '"' }
+  for _, part in ipairs(d.parts) do
+    if part.kind == "text" then
+      out[#out + 1] = escape_string_content(part.value)
+    else
+      out[#out + 1] = "${" .. emit_value(part.value, level, seen) .. "}"
+    end
+  end
+  out[#out + 1] = '"'
+  return table.concat(out)
 end
 
 local function normalize_abs(p)
@@ -744,7 +1136,10 @@ end
 local function emit_module(node, level, seen)
   local d = node_data[node]
   local body = emit_value(d.body, level, seen)
-  return "{ config, lib, pkgs, ... }@args:\n" .. indent(level) .. body
+  if seen.compact then
+    return "{ config, lib, pkgs, ... }@args: " .. body
+  end
+  return "{ config, lib, pkgs, ... }@args:\n" .. indent(level, seen) .. body
 end
 
 local function emit_node(node, level, seen)
@@ -752,6 +1147,8 @@ local function emit_node(node, level, seen)
   local kind = d.kind
   if kind == "arg" then
     return emit_arg(node)
+  elseif kind == "var" then
+    return d.name
   elseif kind == "select" then
     return emit_select(node, level, seen)
   elseif kind == "apply" then
@@ -766,6 +1163,18 @@ local function emit_node(node, level, seen)
     return emit_lambda(node, level, seen)
   elseif kind == "module" then
     return emit_module(node, level, seen)
+  elseif kind == "let" then
+    return emit_let(node, level, seen)
+  elseif kind == "with" then
+    return emit_with(node, level, seen)
+  elseif kind == "rec_attrs" then
+    return "rec " .. emit_set_table(d.value, level, seen, true)
+  elseif kind == "interpolate" then
+    return emit_interpolate(node, level, seen)
+  elseif kind == "inherit" then
+    error("nix.inherit marker can only be used as an attrset or let binding value", 0)
+  elseif kind == "dynamic_key" then
+    error("nix.dynamic_key can only be used as an attrset key", 0)
   elseif kind == "raw" then
     return d.code
   elseif kind == "path" then
@@ -827,10 +1236,22 @@ end
 -- Public rendering --------------------------------------------------------
 
 local function new_seen(opts)
-  local seen = { path = "" }
+  local seen = { path = "", indent = "  ", compact = false }
   if opts then
     seen.input_dir = opts.input_dir
     seen.output_dir = opts.output_dir
+    if opts.compact ~= nil then
+      if type(opts.compact) ~= "boolean" then
+        error("render option 'compact' must be a boolean", 3)
+      end
+      seen.compact = opts.compact
+    end
+    if opts.indent ~= nil then
+      if type(opts.indent) ~= "number" or opts.indent < 0 or opts.indent ~= math.floor(opts.indent) then
+        error("render option 'indent' must be a non-negative integer", 3)
+      end
+      seen.indent = string.rep(" ", opts.indent)
+    end
   end
   return seen
 end

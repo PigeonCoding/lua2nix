@@ -28,6 +28,26 @@ grep -q 'hardware-configuration.nix' "$tmp/out/configuration.nix" \
 diff -u tests/golden/symbolic.nix "$tmp/symbolic.nix" >/dev/null \
   || fail "generated symbolic output differs from tests/golden/symbolic.nix"
 
+./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced.nix" >/dev/null
+diff -u tests/golden/advanced.nix "$tmp/advanced.nix" >/dev/null \
+  || fail "generated advanced output differs from tests/golden/advanced.nix"
+
+# Compact rendering and optional nixfmt integration.
+./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced-compact.nix" --compact >/dev/null
+grep -Fq 'dynamic = { fixed = true; ${args.name} = "value"; };' "$tmp/advanced-compact.nix" \
+  || fail "--compact did not produce compact output"
+if command -v nixfmt >/dev/null 2>&1; then
+  ./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced-format.nix" --format >/dev/null
+  nixfmt --check "$tmp/advanced-format.nix" >/dev/null 2>&1 \
+    || fail "--format output was not nixfmt-clean"
+fi
+if ./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced-format.nix" \
+  --formatter lua2nix-no-such-formatter >/dev/null 2>"$tmp/formatter.err"; then
+  fail "--formatter should fail when the formatter command is missing"
+fi
+grep -Fq 'formatter failed' "$tmp/formatter.err" \
+  || fail "--formatter failure should be reported"
+
 # --check succeeds when current.
 ./bin/lua2nix examples/configuration.lua -o "$tmp/out/configuration.nix" --check >/dev/null \
   || fail "--check should succeed for up-to-date output"
@@ -55,6 +75,13 @@ fi
 ./bin/lua2nix examples/home-manager.lua -o "$tmp/home-manager.nix" >/dev/null
 grep -q 'userName = "Pigeon";' "$tmp/home-manager.nix" \
   || fail "imported Home Manager fragment was not generated"
+
+# Lua helper libraries resolve with require() relative to the config.
+./bin/lua2nix examples/with-helpers.lua -o "$tmp/with-helpers.nix" >/dev/null
+grep -Fq 'hostName = "pigeon-helper";' "$tmp/with-helpers.nix" \
+  || fail "Lua helper library config was not generated"
+grep -Fq 'pkgs.ripgrep' "$tmp/with-helpers.nix" \
+  || fail "Lua helper library did not add system packages"
 
 # Rebuild wrapper regenerates first, then runs the given command.
 marker="$tmp/rebuilt"
@@ -142,12 +169,57 @@ if command -v nix-instantiate >/dev/null 2>&1; then
   }
   parse_file "$tmp/out/configuration.nix"
   parse_file "$tmp/home-manager.nix"
+  parse_file "$tmp/with-helpers.nix"
+  parse_file examples/with-helpers.nix
   parse_file "$tmp/symbolic.nix"
+  parse_file "$tmp/advanced.nix"
+  parse_file "$tmp/advanced-compact.nix"
+  if [ -f "$tmp/advanced-format.nix" ]; then
+    parse_file "$tmp/advanced-format.nix"
+  fi
   parse_file "$tmp/stdin.nix"
   parse_file tests/golden/symbolic.nix
+  parse_file tests/golden/advanced.nix
   parse_file flake.nix
   parse_file package.nix
   parse_file shell.nix
+
+  # Evaluate the advanced fixture with dummy module arguments.
+  advanced_json="$(nix-instantiate "${parse_flags[@]}" --eval --strict --json --expr "
+    let
+      m = import $repo_root/tests/golden/advanced.nix;
+      r = m {
+        config = { };
+        lib = { mkDefault = x: x; };
+        pkgs = { lib = \"pkgs-lib\"; stdenv.mkDerivation = attrs: attrs; hello = \"hello\"; };
+        name = \"chosen\";
+      };
+    in {
+      pattern = r.pattern { stdenv = \"stdenv\"; extra = \"ok\"; };
+      let_value = r.let_value;
+      inherited = r.inherited;
+      interpolation = r.interpolation;
+      recursive = r.recursive;
+      dynamic = r.dynamic;
+      with_scope = r.with_scope;
+      overlay = (r.overlay { hello = \"final-hello\"; } { base = 1; }).extra;
+      package = r.package;
+    }")"
+  for expected in \
+    '"let_value":42' \
+    '"chosen":"value"' \
+    '"interpolation":"hello chosen! literal ${kept}"' \
+    '"recursive":{"a":2,"b":6}' \
+    '"with_scope":true' \
+    '"overlay":"final-hello"' \
+    '"package":{"pname":"lua2nix-demo","version":"1.0.0"}' \
+    '"buildInputs":["pkgs-lib"]'
+  do
+    case "$advanced_json" in
+      *"$expected"*) ;;
+      *) fail "advanced fixture evaluation missing $expected (got: $advanced_json)" ;;
+    esac
+  done
 else
   echo "note: nix-instantiate not found; skipping Nix parse checks" >&2
 fi

@@ -70,6 +70,7 @@ local inputs = lua2nix.arg("inputs")
 local num = lua2nix.arg("num")
 local prefix = lua2nix.arg("prefix")
 local suffix = lua2nix.arg("suffix")
+local name = lua2nix.arg("name")
 
 eq(lua2nix.render(lua2nix.arg("pkgs")), "pkgs\n", "arg uses direct formal param")
 eq(lua2nix.render(lua2nix.arg("config")), "config\n", "arg config")
@@ -414,5 +415,270 @@ end, "foo.bar")
 expect_error("conversion error quotes non-identifier path", function()
   return lua2nix.render({ foo = { ["not valid"] = function() end } })
 end, 'foo["not valid"]')
+
+-- Milestone 7: advanced AST builders --------------------------------------
+
+eq(lua2nix.render(lua2nix.var("foo")), "foo\n", "nix.var")
+eq(lua2nix.render(lua2nix.var("foo-bar")), "foo-bar\n", "nix.var hyphenated identifier")
+
+expect_error("nix.var rejects keyword", function()
+  return lua2nix.var("if")
+end, "valid Nix identifier")
+
+expect_error("nix.var rejects invalid name", function()
+  return lua2nix.var("not valid")
+end, "valid Nix identifier")
+
+eq(
+  lua2nix.render(lua2nix.fn({
+    params = { "a", "b" },
+  }, function(a, b)
+    return a + b
+  end)),
+  "{ a, b }: a + b\n",
+  "nix.fn attrset pattern"
+)
+
+eq(
+  lua2nix.render(lua2nix.fn({
+    params = {
+      "stdenv",
+      { name = "lib", default = pkgs.lib },
+      { name = "pname", default = "demo" },
+    },
+    ellipsis = true,
+    bind = "args",
+  }, function(stdenv, lib, pname, args)
+    return args.extra
+  end)),
+  '{ stdenv, lib ? pkgs.lib, pname ? "demo", ... }@args: args.extra\n',
+  "nix.fn attrset pattern defaults ellipsis bind"
+)
+
+eq(
+  lua2nix.render(lua2nix.fn({
+    params = {
+      "a",
+      {
+        name = "b",
+        default = function(params)
+          return params.a + 1
+        end,
+      },
+    },
+  }, function(a, b)
+    return b
+  end)),
+  "{ a, b ? (a + 1) }: b\n",
+  "nix.fn pattern default callback"
+)
+
+eq(
+  lua2nix.render(lua2nix.fn({
+    params = {},
+    ellipsis = true,
+    bind = "all",
+  }, function(all)
+    return all.x
+  end)),
+  "{ ... }@all: all.x\n",
+  "nix.fn empty pattern with ellipsis and bind"
+)
+
+expect_error("nix.fn pattern rejects unknown option", function()
+  return lua2nix.fn({ params = {}, nope = true }, function() return 1 end)
+end, "unknown pattern option")
+
+expect_error("nix.fn pattern rejects non-boolean ellipsis", function()
+  return lua2nix.fn({ ellipsis = "yes" }, function() return 1 end)
+end, "must be a boolean")
+
+expect_error("nix.fn pattern rejects duplicate param", function()
+  return lua2nix.fn({ params = { "a", "a" } }, function(a) return a end)
+end, "duplicate pattern parameter")
+
+expect_error("nix.fn pattern rejects bind conflict", function()
+  return lua2nix.fn({ params = { "args" }, bind = "args" }, function() return 1 end)
+end, "conflicts with pattern parameter")
+
+expect_error("nix.fn pattern rejects sparse params", function()
+  return lua2nix.fn({ params = { [1] = "a", [3] = "b" } }, function() return 1 end)
+end, "contiguous array table")
+
+eq(
+  lua2nix.render(lua2nix.let({ a = 1 }, lua2nix.var("a") + 1)),
+  "let\n  a = 1;\nin\na + 1\n",
+  "nix.let"
+)
+
+eq(
+  lua2nix.render(lua2nix.let({ b = 2, a = 1 }, lua2nix.var("a") + lua2nix.var("b"))),
+  "let\n  a = 1;\n  b = 2;\nin\na + b\n",
+  "nix.let sorts bindings"
+)
+
+eq(
+  lua2nix.render(lua2nix.let({ a = 1, lib = lua2nix.inherit(pkgs) }, lua2nix.var("a"))),
+  "let\n  a = 1;\n  inherit (pkgs) lib;\nin\na\n",
+  "nix.let with inherit"
+)
+
+expect_error("nix.let rejects empty bindings", function()
+  return lua2nix.let({}, 1)
+end, "at least one binding")
+
+expect_error("nix.let rejects non-table bindings", function()
+  return lua2nix.let(1, 1)
+end, "table of bindings")
+
+eq(
+  lua2nix.render(lua2nix.with(pkgs, lua2nix.var("hello"))),
+  "with pkgs; hello\n",
+  "nix.with"
+)
+
+eq(
+  lua2nix.render(lua2nix.list({ lua2nix.with(pkgs, lua2nix.var("hello")) })),
+  "[\n  (with pkgs; hello)\n]\n",
+  "nix.with parenthesized in list"
+)
+
+eq(
+  lua2nix.render(lua2nix.interpolate("hello ", name, "! ${literal}")),
+  '"hello ${args.name}! \\${literal}"\n',
+  "nix.interpolate"
+)
+
+eq(
+  lua2nix.render(lua2nix.interpolate("escaped \"quote\" ", 42, " ", true)),
+  '"escaped \\"quote\\" ${42} ${true}"\n',
+  "nix.interpolate escapes and literals"
+)
+
+expect_error("nix.interpolate rejects zero args", function()
+  return lua2nix.interpolate()
+end, "at least one argument")
+
+expect_error("nix.interpolate rejects nil", function()
+  return lua2nix.interpolate("x", nil)
+end, "does not accept nil")
+
+eq(
+  lua2nix.render(lua2nix.rec_attrs({ a = 1, b = lua2nix.var("a") + 1 })),
+  "rec {\n  a = 1;\n  b = a + 1;\n}\n",
+  "nix.rec_attrs"
+)
+
+eq(
+  lua2nix.render({ list = lua2nix.list({ lua2nix.rec_attrs({ a = 1 }) }) }),
+  "{\n  list = [\n    rec {\n      a = 1;\n    }\n  ];\n}\n",
+  "rec attrset nested in list"
+)
+
+eq(lua2nix.render(lua2nix.rec({ a = 1 })), "rec {\n  a = 1;\n}\n", "nix.rec alias")
+
+eq(
+  lua2nix.render({ foo = lua2nix.inherit(), bar = lua2nix.inherit(pkgs) }),
+  "{\n  inherit (pkgs) bar;\n  inherit foo;\n}\n",
+  "nix.inherit bare and from source"
+)
+
+expect_error("nix.inherit as expression rejected", function()
+  return lua2nix.render(lua2nix.inherit())
+end, "only be used as an attrset or let binding value")
+
+expect_error("nix.inherit keyword key rejected", function()
+  return lua2nix.render({ ["if"] = lua2nix.inherit() })
+end, "identifier attribute name")
+
+expect_error("nix.inherit dynamic key rejected", function()
+  return lua2nix.render({ [lua2nix.dynamic_key(name)] = lua2nix.inherit() })
+end, "dynamic attribute name")
+
+eq(
+  lua2nix.render({ [lua2nix.dynamic_key(name)] = 1, normal = 2 }),
+  "{\n  normal = 2;\n  ${args.name} = 1;\n}\n",
+  "nix.dynamic_key"
+)
+
+local dynamic_one = lua2nix.dynamic_key(prefix)
+local dynamic_two = lua2nix.dynamic_key(suffix)
+eq(
+  lua2nix.render({ [dynamic_one] = 1, [dynamic_two] = 2 }),
+  "{\n  ${args.prefix} = 1;\n  ${args.suffix} = 2;\n}\n",
+  "nix.dynamic_key stable ordering"
+)
+
+expect_error("nix.dynamic_key as expression rejected", function()
+  return lua2nix.render(lua2nix.dynamic_key(name))
+end, "only be used as an attrset key")
+
+expect_error("nix.dynamic_key mixed with array rejected", function()
+  return lua2nix.render({ "x", [lua2nix.dynamic_key(name)] = 1 })
+end, "mixed")
+
+expect_error("nix.dynamic_key rejects nil", function()
+  return lua2nix.dynamic_key()
+end, "expects a Nix expression")
+
+eq(
+  lua2nix.render(lua2nix.overlay(function(final, prev)
+    return { foo = prev.foo }
+  end)),
+  "final: prev: {\n  foo = prev.foo;\n}\n",
+  "nix.overlay"
+)
+
+expect_error("nix.overlay rejects non-function", function()
+  return lua2nix.overlay({})
+end, "callback function")
+
+eq(
+  lua2nix.render(lua2nix.mk_derivation(pkgs, { pname = "demo", version = "1.0" })),
+  'pkgs.stdenv.mkDerivation {\n  pname = "demo";\n  version = "1.0";\n}\n',
+  "nix.mk_derivation"
+)
+
+eq(lua2nix.mkDerivation, lua2nix.mk_derivation, "nix.mkDerivation alias")
+
+expect_error("nix.mk_derivation rejects non-symbolic pkgs", function()
+  return lua2nix.mk_derivation({}, {})
+end, "symbolic pkgs expression")
+
+expect_error("nix.mk_derivation rejects bad attrs", function()
+  return lua2nix.mk_derivation(pkgs, "not attrs")
+end, "attrs table or expression")
+
+eq(
+  lua2nix.render({ a = 1, b = { "x", "y" } }, { compact = true }),
+  '{ a = 1; b = [ "x" "y" ]; }\n',
+  "compact rendering"
+)
+
+eq(
+  lua2nix.render_module({ a = 1 }, { compact = true }),
+  "{ config, lib, pkgs, ... }@args: { a = 1; }\n",
+  "compact module rendering"
+)
+
+eq(
+  lua2nix.render(lua2nix.let({ a = 1 }, lua2nix.var("a")), { compact = true }),
+  "let a = 1; in a\n",
+  "compact let rendering"
+)
+
+eq(
+  lua2nix.render({ a = 1 }, { indent = 4 }),
+  "{\n    a = 1;\n}\n",
+  "custom indent width"
+)
+
+expect_error("invalid compact option", function()
+  return lua2nix.render({}, { compact = "yes" })
+end, "must be a boolean")
+
+expect_error("invalid indent option", function()
+  return lua2nix.render({}, { indent = -1 })
+end, "non-negative integer")
 
 print("all tests passed")

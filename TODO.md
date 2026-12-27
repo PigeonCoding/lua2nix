@@ -91,20 +91,21 @@ from Lua values + symbolic Nix expressions.
 - [x] Add `.luarc.json` or type stubs for editor completion if useful
 - [x] Document supported Lua/Nix feature mapping and escape hatches
 
-## Milestone 7 — Advanced / stretch
+## Milestone 7 — Advanced / stretch (core done)
 
-- [ ] `nix.fn` with attrset-pattern arguments
-- [ ] `nix.let` / `nix.with` raw AST builders
-- [ ] Nix string interpolation helper with embedded expressions
-- [ ] Nix `rec` attrsets support
-- [ ] `inherit` emission support
-- [ ] Nix derivation/package helper DSL on top of `pkgs.stdenv.mkDerivation`
-- [ ] Overlay helpers using `nix.fn("final", ...)` / `prev`
-- [ ] Dynamic attribute names (`nix.dynamic_key(expr)`)
-- [ ] Source maps / line references to original Lua file in generated Nix comments
-- [ ] Pretty-printer options (compact vs expanded)
-- [ ] Nix formatting integration (`nixfmt`/`alejandra`) optional
-- [ ] Lua config modules with helper libraries and documented patterns
+- [x] `nix.fn` with attrset-pattern arguments
+- [x] `nix.let` / `nix.with` raw AST builders
+- [x] `nix.var(name)` for let/with/rec/pattern-bound identifiers
+- [x] Nix string interpolation helper with embedded expressions
+- [x] Nix `rec` attrsets support
+- [x] `inherit` emission support
+- [x] Nix derivation/package helper DSL on top of `pkgs.stdenv.mkDerivation`
+- [x] Overlay helpers using `nix.fn("final", ...)` / `prev`
+- [x] Dynamic attribute names (`nix.dynamic_key(expr)`)
+- [ ] Source maps / line references to original Lua file in generated Nix comments (deferred; runtime errors include Lua file/line)
+- [x] Pretty-printer options (compact vs expanded, configurable indent)
+- [x] Nix formatting integration (`nixfmt`/`alejandra`) optional
+- [x] Lua config modules with helper libraries and documented patterns
 
 ## Explicitly out of scope
 

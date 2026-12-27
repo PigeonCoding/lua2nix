@@ -2,9 +2,10 @@
 
 Configure Nix systems from Lua.
 
-Current progress: **milestone 6** (modules, Lua imports, expression builders,
-flake wiring, packaging, diagnostics, and test coverage). Lua runs as a
-config-time generator and emits a NixOS/Home Manager module.
+Current progress: **milestone 7** (advanced AST builders, compact/formatting
+options, helper-library patterns, modules, Lua imports, flake wiring, packaging,
+diagnostics, and test coverage). Lua runs as a config-time generator and emits
+a NixOS/Home Manager module.
 
 ## Usage
 
@@ -20,6 +21,15 @@ config-time generator and emits a NixOS/Home Manager module.
 
 ./bin/lua2nix examples/configuration.lua --check
 # verify the generated file is up to date without writing it
+
+./bin/lua2nix examples/with-helpers.lua
+# configs can require Lua helper libraries next to the config file
+
+./bin/lua2nix examples/configuration.lua -o - --compact
+# compact single-line output
+
+./bin/lua2nix examples/configuration.lua -o /tmp/formatted.nix --format
+# format generated Nix with nixfmt (or --formatter <command>)
 
 printf 'return { services.openssh.enable = true }\n' | ./bin/lua2nix - -o -
 # read Lua from stdin; -o is required (use -o - for stdout)
@@ -105,10 +115,33 @@ Generated Nix (abridged):
 - `nix.and_/or_(a, b)` and `nix.not_(a)` — symbolic boolean operators.
 - `nix.if_condition(cond, then_value, else_value)` (alias `nix.if_`) — Nix
   `if ... then ... else ...`.
+- `nix.var("name")` — reference an identifier bound in the surrounding Nix
+  scope (a `nix.let` binding, a `nix.with` scope member, a `rec` attrset
+  attribute, or a pattern parameter).
 - `nix.fn(name_or_names, callback)` — build a Nix lambda.
   - `nix.fn("x", function(x) return x + 1 end)` → `x: x + 1`
   - `nix.fn({"a", "b"}, function(a, b) ... end)` → `a: b: ...`
   - The callback runs at generation time and receives symbolic parameter nodes.
+- `nix.fn(spec, callback)` — build a Nix attrset-pattern lambda. `spec` accepts:
+  - `params`: array of parameter names or `{ name = "...", default = ... }`
+    entries. A `default` may be a value or a function receiving a name→node
+    table (for defaults that reference other parameters).
+  - `ellipsis = true` to allow extra attributes (`...`).
+  - `bind = "args"` to bind the whole argument set (`{ ... }@args:`); the
+    callback receives the bound node as its final argument.
+- `nix.let(bindings, body)` (alias `nix.let_`) — Nix `let ... in ...`.
+- `nix.with(scope, body)` — Nix `with scope; body`.
+- `nix.interpolate(...)` — Nix double-quoted string with embedded expressions;
+  string arguments are literal text, other arguments become `${...}`.
+- `nix.rec_attrs(table)` (alias `nix.rec`) — Nix `rec { ... }` attrset.
+- `nix.inherit(source)` — use as an attrset or `let` value to emit
+  `inherit name;` (`nix.inherit()`) or `inherit (source) name;`
+  (`nix.inherit(expr)`), using the Lua table key as the attribute name.
+- `nix.dynamic_key(expr)` — use as a Lua table key to emit `${expr} = value;`.
+- `nix.overlay(function(final, prev) ... end)` — `final: prev: ...` overlay
+  lambda.
+- `nix.mk_derivation(pkgs, attrs)` (alias `nix.mkDerivation`) — convenience
+  wrapper for `pkgs.stdenv.mkDerivation attrs`.
 - `nix.concat(...)` — fold string/number concatenation with Nix `+`.
 - `nix.list_concat(...)` — fold list concatenation with Nix `++`.
 - `nix.update(...)` — fold attrset update with Nix `//`.
@@ -145,6 +178,61 @@ and arrays. Loops/functions/conditionals in Lua run at generation time.
 The generated module format works for both NixOS and Home Manager. See
 `examples/home-manager.lua` and `examples/configuration.lua`.
 
+### Lua helper libraries
+
+Because configs are real Lua programs, shared helpers can live in ordinary Lua
+modules next to the config. The CLI adds the config directory to `package.path`,
+so `require("helpers")` loads `helpers.lua` (or `helpers/init.lua`).
+
+```lua
+-- examples/helpers.lua
+local nix = require("lua2nix")
+local M = {}
+
+function M.systemPackages(pkgs, names)
+  local packages = {}
+  for _, name in ipairs(names) do
+    packages[#packages + 1] = pkgs[name]
+  end
+  return nix.list(packages)
+end
+
+return M
+```
+
+```lua
+-- examples/with-helpers.lua
+local nix = require("lua2nix")
+local helpers = require("helpers")
+local pkgs = nix.arg("pkgs")
+
+return {
+  environment = {
+    systemPackages = helpers.systemPackages(pkgs, { "git", "ripgrep" });
+  };
+}
+```
+
+See `examples/helpers.lua` and `examples/with-helpers.lua` (plus generated
+`examples/with-helpers.nix`). Use `nix.import("fragment.lua")` when the helper
+is a Lua config fragment returning a module or value.
+
+## Rendering options
+
+`lua2nix.render(value, opts)` and `lua2nix.render_module(value, opts)` accept:
+
+- `compact = true` — emit single-line Nix (`{ a = 1; b = [ 1 2 ]; }`).
+- `indent = N` — number of spaces per indentation level (default `2`).
+- `input_dir` / `output_dir` — base directories for relative path rewriting.
+
+CLI flags:
+
+- `--compact` — compact single-line output.
+- `--format` — pipe the generated module through `nixfmt` (or the command
+  given with `--formatter <command>`). Formatting is optional and external;
+  `package.nix` does not depend on `nixfmt`. `--check` compares the formatted
+  output when combined with `--format`.
+
 ## Diagnostics and errors
 
 - Lua config runtime errors are reported with the input file (or `stdin`),
@@ -180,6 +268,15 @@ lua2nix: cannot convert Lua value at foo.bar[2]: cannot convert Lua value of typ
 | `nix.concat`, `nix.list_concat`, `nix.update` | `+`, `++`, `//` |
 | `nix.if_condition` / `nix.if_` | `if ... then ... else ...` |
 | `nix.fn("x", function(x) ... end)` | lambda `x: ...` |
+| `nix.fn({ params = ..., ellipsis = ..., bind = ... }, fn)` | attrset-pattern lambda `{ a, b ? default, ... }@args: ...` |
+| `nix.var("x")` | Nix identifier `x` |
+| `nix.let(bindings, body)` / `nix.with(scope, body)` | `let ... in ...` / `with ...; ...` |
+| `nix.interpolate("a", expr, "b")` | `"a${expr}b"` |
+| `nix.rec_attrs { ... }` / `nix.rec { ... }` | `rec { ... }` |
+| `nix.inherit(source)` as a binding value | `inherit name;` / `inherit (source) name;` |
+| `nix.dynamic_key(expr)` as a table key | `${expr} = value;` |
+| `nix.overlay(fn)` | `final: prev: ...` |
+| `nix.mk_derivation(pkgs, attrs)` | `pkgs.stdenv.mkDerivation attrs` |
 | table / list of module tables | module wrapper with `imports` |
 | `nix.import("file.lua")` / `require` | runs Lua at generation time (no Nix code emitted) |
 
@@ -249,8 +346,8 @@ generated files is more important than those tradeoffs.
 ## Current limitations
 
 - No `%`, `^`, `//`, bitwise, or length operators on symbolic values.
-- `nix.fn` only supports curried identifier parameters, not attrset patterns.
-- No Nix string interpolation helper / `let` / `with` / `rec` builders yet.
+- No source-map comments linking generated Nix attributes back to Lua source
+  lines; Lua runtime errors do include file and line information.
 - IFD generation is not implemented; the default is pre-generated `.nix` files.
 - Tables with both integer and string keys are rejected.
 - Empty tables become Nix attribute sets `{ }`; use `nix.list({})` for an empty
@@ -267,9 +364,12 @@ generated files is more important than those tradeoffs.
 `./test` runs the Lua unit tests on the current `lua` interpreter and on
 `lua5.4` when available (Nixpkgs' default Lua), then runs the CLI test script.
 The CLI tests cover deterministic generation, golden-file output
-(`tests/golden/symbolic.nix`), `--check`, stdin input, Lua imports, error
-diagnostics, and the rebuild wrapper. They also run generated Nix and repo Nix
-files through `nix-instantiate --parse` when `nix-instantiate` is available.
+(`tests/golden/symbolic.nix`, `tests/golden/advanced.nix`), `--check`,
+`--compact`, optional `--format` with `nixfmt`, stdin input, Lua imports and
+helper libraries, error diagnostics, and the rebuild wrapper. They also run
+generated Nix and repo Nix files through `nix-instantiate --parse` and evaluate
+the advanced fixture with dummy module arguments when `nix-instantiate` is
+available.
 
 For editor completion, `.luarc.json` configures Lua Language Server for Lua 5.4
 with the `lua/` library path.

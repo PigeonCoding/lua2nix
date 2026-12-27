@@ -55,22 +55,84 @@ package.path = table.concat({
 
 local lua2nix = require("lua2nix")
 
+local function shell_quote(s)
+  return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
+end
+
+local function format_nix(text, formatter)
+  local tmp_base = os.tmpname()
+  local path = tmp_base .. ".nix"
+  local err_path = os.tmpname()
+  local function cleanup()
+    os.remove(tmp_base)
+    os.remove(path)
+    os.remove(err_path)
+  end
+
+  local f, open_err = io.open(path, "wb")
+  if not f then
+    cleanup()
+    error("cannot write temporary file for formatter: " .. tostring(open_err), 0)
+  end
+  f:write(text)
+  f:close()
+
+  local cmd = formatter .. " " .. shell_quote(path) .. " 2> " .. shell_quote(err_path)
+  local ok, how, code = os.execute(cmd)
+  local succeeded = ok == true or (type(ok) == "number" and ok == 0)
+  if not succeeded then
+    local err_file = io.open(err_path, "rb")
+    local err_text = err_file and err_file:read("*a") or ""
+    if err_file then
+      err_file:close()
+    end
+    cleanup()
+    local detail = err_text:gsub("%s+$", "")
+    local status = type(how) == "string" and (how .. " " .. tostring(code)) or tostring(ok)
+    error(
+      "formatter failed ("
+        .. tostring(formatter)
+        .. ", "
+        .. status
+        .. ")"
+        .. (detail ~= "" and (":\n" .. detail) or ""),
+      0
+    )
+  end
+
+  local out_file, read_err = io.open(path, "rb")
+  if not out_file then
+    cleanup()
+    error("cannot read formatter output: " .. tostring(read_err), 0)
+  end
+  local formatted = out_file:read("*a")
+  out_file:close()
+  cleanup()
+  return formatted
+end
+
 local function usage()
   io.stderr:write([[
-Usage: lua2nix <config.lua|-> [-o <output.nix>] [--check]
+Usage: lua2nix <config.lua|-> [-o <output.nix>] [--check] [--compact] [--format]
 
 Evaluates <config.lua> in Lua and writes a NixOS/Home Manager module.
 If -o is omitted, the output path is <config>.nix next to the input file.
 Use - as the input to read Lua from stdin; then -o is required.
 Use -o - to write to stdout.
 
-  --check   do not write; exit non-zero if the generated output differs or is missing
+  --check             do not write; exit non-zero if the generated output differs or is missing
+  --compact           emit compact single-line Nix
+  --format            format the generated Nix with nixfmt (or --formatter <cmd>)
+  --formatter <cmd>   formatter command used with --format (default: nixfmt)
 ]])
 end
 
 local input
 local output
 local check = false
+local compact = false
+local format = false
+local formatter = "nixfmt"
 local i = 1
 while i <= #arg do
   local a = arg[i]
@@ -79,6 +141,18 @@ while i <= #arg do
     os.exit(0)
   elseif a == "--check" or a == "-c" then
     check = true
+  elseif a == "--compact" then
+    compact = true
+  elseif a == "--format" then
+    format = true
+  elseif a == "--formatter" then
+    i = i + 1
+    formatter = arg[i]
+    if not formatter or formatter == "" then
+      io.stderr:write("lua2nix: missing command after --formatter\n")
+      os.exit(1)
+    end
+    format = true
   elseif a == "-o" or a == "--output" then
     i = i + 1
     output = arg[i]
@@ -151,11 +225,21 @@ local rendered_ok, rendered = xpcall(function()
   return lua2nix.render_module(result, {
     input_dir = input_dir_abs,
     output_dir = output_dir_abs,
+    compact = compact,
   })
 end, debug.traceback)
 if not rendered_ok then
   io.stderr:write("lua2nix: error while rendering " .. input_label .. ":\n" .. tostring(rendered) .. "\n")
   os.exit(1)
+end
+
+if format then
+  local formatted_ok, formatted = pcall(format_nix, rendered, formatter)
+  if not formatted_ok then
+    io.stderr:write("lua2nix: " .. tostring(formatted) .. "\n")
+    os.exit(1)
+  end
+  rendered = formatted
 end
 
 if check then
