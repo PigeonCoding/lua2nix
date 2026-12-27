@@ -3,8 +3,18 @@
 -- Milestone 2: symbolic Nix expressions (args, selection, application, raw,
 -- paths, explicit lists/attrs, null).
 -- Milestone 3: control flow and expressions (lambdas, conditionals, operators).
+-- Milestone 4: modules, multiple modules, and path resolution.
 
 local M = {}
+
+-- Directory used to resolve relative paths and imports while a config (or an
+-- imported Lua fragment) is executing. The CLI sets this to the config's
+-- directory; library callers can use lua2nix.set_input_dir().
+local current_dir = nil
+
+local function dirname(path)
+  return path:match("^(.*)[/\\][^/\\]+$") or "."
+end
 
 local keywords = {
   ["assert"] = true,
@@ -210,6 +220,16 @@ function M.raw(code)
   return make_node("raw", { code = code })
 end
 
+function M.set_input_dir(path)
+  if path == nil or path == "" then
+    current_dir = nil
+  elseif type(path) ~= "string" then
+    error("lua2nix.set_input_dir expects a string or nil", 2)
+  else
+    current_dir = path
+  end
+end
+
 function M.path(path)
   if type(path) ~= "string" or path == "" then
     error("nix.path expects a non-empty path string", 2)
@@ -224,7 +244,45 @@ function M.path(path)
   if not p:match("^[A-Za-z0-9_./+%-]+$") then
     error("nix.path contains characters not supported in a Nix path literal: " .. p, 2)
   end
-  return make_node("path", { value = p })
+  return make_node("path", {
+    value = p,
+    base = p:sub(1, 1) == "/" and nil or current_dir,
+  })
+end
+
+-- Load a Lua fragment at generation time and return its results. Relative
+-- paths resolve against the directory of the file currently being executed.
+-- This is for Lua config composition, not for generating Nix `import`.
+function M.import(path, ...)
+  if type(path) ~= "string" or path == "" then
+    error("nix.import expects a non-empty Lua file path", 2)
+  end
+
+  local candidate = path
+  if candidate:sub(1, 1) ~= "/" and current_dir then
+    candidate = current_dir .. "/" .. candidate
+  end
+
+  local chunk, load_err = loadfile(candidate, "t")
+  if not chunk and not candidate:match("%.lua$") then
+    local with_ext = candidate .. ".lua"
+    chunk, load_err = loadfile(with_ext, "t")
+    if chunk then
+      candidate = with_ext
+    end
+  end
+  if not chunk then
+    error("nix.import: cannot load Lua file '" .. path .. "': " .. tostring(load_err), 2)
+  end
+
+  local previous_dir = current_dir
+  current_dir = dirname(candidate)
+  local results = pack(xpcall(chunk, debug.traceback, ...))
+  current_dir = previous_dir
+  if not results[1] then
+    error(results[2], 0)
+  end
+  return unpack_values(results, 2, results.n)
 end
 
 M.null = make_node("null", {})
@@ -247,6 +305,15 @@ function M.attrs(value)
     error("nix.attrs expects a Lua table", 2)
   end
   return make_node("attrs", { value = value })
+end
+
+-- Explicit module wrapper. Useful inside import lists or when a file returns
+-- multiple modules.
+function M.module(body)
+  if type(body) ~= "table" then
+    error("nix.module expects a table/expression body", 2)
+  end
+  return make_node("module", { body = body })
 end
 
 function M.if_condition(condition, then_value, else_value)
@@ -535,6 +602,7 @@ local compound_atom_kinds = {
   op = true,
   ["if"] = true,
   lambda = true,
+  module = true,
 }
 
 local function needs_parens_as_atom(v)
@@ -586,6 +654,76 @@ local function emit_lambda(node, level, seen)
   return table.concat(prefix, " ") .. " " .. emit_value(d.body, level, seen)
 end
 
+local function normalize_abs(p)
+  local parts = {}
+  for part in p:gmatch("[^/]+") do
+    if part == "." then
+      -- skip
+    elseif part == ".." then
+      if #parts > 0 then
+        table.remove(parts)
+      end
+    else
+      parts[#parts + 1] = part
+    end
+  end
+  return "/" .. table.concat(parts, "/")
+end
+
+local function relative_between(from_dir, to_path)
+  local from = {}
+  for part in normalize_abs(from_dir):gmatch("[^/]+") do
+    from[#from + 1] = part
+  end
+  local to = {}
+  for part in normalize_abs(to_path):gmatch("[^/]+") do
+    to[#to + 1] = part
+  end
+  local i = 1
+  while i <= #from and i <= #to and from[i] == to[i] do
+    i = i + 1
+  end
+  local rel = {}
+  for _ = i, #from do
+    rel[#rel + 1] = ".."
+  end
+  for j = i, #to do
+    rel[#rel + 1] = to[j]
+  end
+  if #rel == 0 then
+    return "."
+  end
+  return table.concat(rel, "/")
+end
+
+-- `nix.path` values are written relative to the Lua file that created them.
+-- Move them so they resolve relative to the generated Nix file's directory.
+local function resolve_path(d, seen)
+  local raw = d.value
+  if raw:sub(1, 1) == "/" then
+    return raw
+  end
+  local base = d.base or seen.input_dir
+  if not base or base:sub(1, 1) ~= "/" then
+    return raw
+  end
+  if not seen.output_dir or seen.output_dir:sub(1, 1) ~= "/" then
+    return raw
+  end
+  local target = normalize_abs(base .. "/" .. raw)
+  local rel = relative_between(seen.output_dir, target)
+  if rel:sub(1, 1) ~= "/" and rel:sub(1, 2) ~= "./" and rel:sub(1, 3) ~= "../" then
+    rel = "./" .. rel
+  end
+  return rel
+end
+
+local function emit_module(node, level, seen)
+  local d = node_data[node]
+  local body = emit_value(d.body, level, seen)
+  return "{ config, lib, pkgs, ... }@args:\n" .. indent(level) .. body
+end
+
 local function emit_node(node, level, seen)
   local d = node_data[node]
   local kind = d.kind
@@ -603,10 +741,12 @@ local function emit_node(node, level, seen)
     return emit_if(node, level, seen)
   elseif kind == "lambda" then
     return emit_lambda(node, level, seen)
+  elseif kind == "module" then
+    return emit_module(node, level, seen)
   elseif kind == "raw" then
     return d.code
   elseif kind == "path" then
-    return d.value
+    return resolve_path(d, seen)
   elseif kind == "null" then
     return "null"
   elseif kind == "list" then
@@ -644,18 +784,90 @@ end
 
 -- Public rendering --------------------------------------------------------
 
--- Render a Lua config table as a NixOS/Home Manager module.
-function M.render_module(value)
-  if type(value) ~= "table" or is_node(value) then
-    error("configuration file must return a table, got " .. (is_node(value) and "symbolic expression" or type(value)))
+local function new_seen(opts)
+  local seen = {}
+  if opts then
+    seen.input_dir = opts.input_dir
+    seen.output_dir = opts.output_dir
   end
-  local body = emit_value(value, 0, {})
-  return "{ config, lib, pkgs, ... }@args:\n" .. body .. "\n"
+  return seen
+end
+
+local function is_module_node(value)
+  return is_node(value) and node_data[value].kind == "module"
+end
+
+local function render_module_list(items, seen)
+  local shape, count = classify_table(items)
+  local n
+  if shape == "list" then
+    n = count
+  elseif shape == "set" and count == 0 then
+    n = 0
+  else
+    error("top-level module list must be an array table")
+  end
+
+  local module_nodes = {}
+  for i = 1, n do
+    local item = items[i]
+    if is_node(item) then
+      if not is_module_node(item) then
+        error("top-level module list element #" .. i .. " must be a table or nix.module(...)")
+      end
+      module_nodes[i] = item
+    elseif type(item) == "table" then
+      module_nodes[i] = make_node("module", { body = item })
+    else
+      error(
+        "top-level module list element #"
+          .. i
+          .. " must be a table or nix.module(...), got "
+          .. type(item)
+      )
+    end
+  end
+
+  local outer = make_node("module", {
+    body = {
+      imports = make_node("list", { values = module_nodes }),
+    },
+  })
+  return emit_module(outer, 0, seen) .. "\n"
+end
+
+-- Render a Lua config table, a nix.module(...), or an array (including
+-- nix.list) of modules. opts.input_dir / opts.output_dir are optional absolute
+-- directories used to rewrite nix.path(...) relative to the generated Nix file.
+function M.render_module(value, opts)
+  local seen = new_seen(opts)
+
+  if is_node(value) then
+    local kind = node_data[value].kind
+    if kind == "module" then
+      return emit_module(value, 0, seen) .. "\n"
+    elseif kind == "list" then
+      return render_module_list(node_data[value].values, seen)
+    end
+    error("configuration file must return a table, nix.module(...), or a list of modules, got a symbolic expression")
+  end
+
+  if type(value) ~= "table" then
+    error("configuration file must return a table, got " .. type(value))
+  end
+
+  local shape = classify_table(value)
+  if shape == "list" then
+    return render_module_list(value, seen)
+  end
+
+  local module_node = make_node("module", { body = value })
+  return emit_module(module_node, 0, seen) .. "\n"
 end
 
 -- Render any value or symbolic expression as a Nix expression.
-function M.render(value)
-  return emit_value(value, 0, {}) .. "\n"
+function M.render(value, opts)
+  return emit_value(value, 0, new_seen(opts)) .. "\n"
 end
 
 return M

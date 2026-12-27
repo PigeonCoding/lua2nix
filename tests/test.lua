@@ -309,4 +309,96 @@ eq(
   "module with symbolic list"
 )
 
+-- Milestone 4: modules, imports, paths ------------------------------------
+
+eq(
+  lua2nix.render_module(lua2nix.module({ a = 1 })),
+  "{ config, lib, pkgs, ... }@args:\n{\n  a = 1;\n}\n",
+  "explicit nix.module wrapper"
+)
+
+local multi_expected = [[
+{ config, lib, pkgs, ... }@args:
+{
+  imports = [
+    ({ config, lib, pkgs, ... }@args:
+    {
+      a = 1;
+    })
+    ({ config, lib, pkgs, ... }@args:
+    {
+      b = 2;
+    })
+  ];
+}
+]]
+
+eq(
+  lua2nix.render_module({ { a = 1 }, lua2nix.module({ b = 2 }) }),
+  multi_expected,
+  "multiple modules returned as table list"
+)
+
+eq(
+  lua2nix.render_module(lua2nix.list({ { a = 1 }, lua2nix.module({ b = 2 }) })),
+  multi_expected,
+  "multiple modules returned as nix.list"
+)
+
+eq(
+  lua2nix.render({ p = lua2nix.path("./hardware-configuration.nix") }, {
+    input_dir = "/repo/config",
+    output_dir = "/repo/config",
+  }),
+  "{\n  p = ./hardware-configuration.nix;\n}\n",
+  "path resolves relative to output in same dir"
+)
+
+eq(
+  lua2nix.render({ p = lua2nix.path("./hardware-configuration.nix") }, {
+    input_dir = "/repo/config",
+    output_dir = "/repo/build/nix",
+  }),
+  "{\n  p = ../../config/hardware-configuration.nix;\n}\n",
+  "path resolves relative to nested output dir"
+)
+
+eq(
+  lua2nix.render({ p = lua2nix.path("../shared/foo.nix") }, {
+    input_dir = "/repo/config",
+    output_dir = "/repo/config/sub",
+  }),
+  "{\n  p = ../../shared/foo.nix;\n}\n",
+  "path resolves parent relative path"
+)
+
+local fixture_dir = (os.getenv("PWD") or ".") .. "/tests/fixtures"
+lua2nix.set_input_dir(fixture_dir)
+local imported_fragment = lua2nix.import("import-fragment.lua")
+lua2nix.set_input_dir(nil)
+
+eq(
+  lua2nix.render_module(imported_fragment, {
+    input_dir = fixture_dir,
+    output_dir = fixture_dir,
+  }),
+  '{ config, lib, pkgs, ... }@args:\n{\n  environment = {\n    systemPackages = [\n      pkgs.git\n    ];\n  };\n  imports = [\n    ./hardware-configuration.nix\n  ];\n}\n',
+  "nix.import Lua fragment"
+)
+
+local nested = lua2nix.import("tests/fixtures/nested/outer.lua")
+eq(lua2nix.render(nested), '{\n  value = 42;\n}\n', "nix.import nested relative Lua import")
+
+expect_error("invalid top-level module list element", function()
+  return lua2nix.render_module({ { a = 1 }, 42 })
+end, "module list element")
+
+expect_error("invalid nix.module body", function()
+  return lua2nix.module("not a table")
+end, "nix.module")
+
+expect_error("nix.import missing file", function()
+  return lua2nix.import("tests/fixtures/does-not-exist.lua")
+end, "cannot load Lua file")
+
 print("all tests passed")

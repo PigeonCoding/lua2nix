@@ -55,18 +55,18 @@ from Lua values + symbolic Nix expressions.
 - [x] Rendering parentheses/precedence for operators, conditionals, and lambdas
 - [x] Tests for lambdas, if, operators, list/attrset ops
 
-## Milestone 4 — Modules, imports, and files
+## Milestone 4 — Modules, imports, and files (done)
 
-- [ ] Support returning multiple Nix modules from one Lua file
-- [ ] Support `nix.module(body)` explicit wrapper
-- [ ] Support importing other Lua modules/files at generation time
-- [ ] Generated `imports = [ ... ]` with Nix paths
-- [ ] Resolve `nix.path` values relative to the Lua config/output file
-- [ ] Home Manager module output option/example
-- [ ] NixOS module output example with `hardware-configuration.nix`
-- [ ] Support `inputs` from flakes via `specialArgs`/`extraSpecialArgs`
-- [ ] Optional: generate flake-level config/hosts list from Lua
-- [ ] Optional: generate `flake.nix` pieces or document manual flake wiring
+- [x] Support returning multiple Nix modules from one Lua file (wrapped in `imports`)
+- [x] Support `nix.module(body)` explicit wrapper
+- [x] Support importing other Lua modules/files at generation time (`nix.import` + `require`)
+- [x] Generated `imports = [ ... ]` with Nix paths
+- [x] Resolve `nix.path` values relative to the Lua config/output file
+- [x] Home Manager module output example (`examples/home-manager.lua`)
+- [x] NixOS module output example with `hardware-configuration.nix`
+- [x] Support `inputs` from flakes via `specialArgs`/`extraSpecialArgs`
+- [ ] Optional: generate flake-level config/hosts list from Lua (manual flake wiring documented)
+- [x] Optional: document manual flake wiring (see Milestone 5)
 
 ## Milestone 5 — Flake / rebuild integration
 

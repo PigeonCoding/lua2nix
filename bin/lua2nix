@@ -5,6 +5,45 @@ local function dirname(path)
   return path:match("^(.*)[/\\][^/\\]+$") or "."
 end
 
+local function normalize_abs(path)
+  local parts = {}
+  for part in path:gmatch("[^/]+") do
+    if part == "." then
+      -- skip
+    elseif part == ".." then
+      if #parts > 0 then
+        table.remove(parts)
+      end
+    else
+      parts[#parts + 1] = part
+    end
+  end
+  return "/" .. table.concat(parts, "/")
+end
+
+local function getcwd()
+  local pwd = os.getenv("PWD")
+  if pwd and pwd:sub(1, 1) == "/" then
+    return pwd
+  end
+  local f = io.popen("pwd")
+  if f then
+    local dir = f:read("*l")
+    f:close()
+    if dir and dir:sub(1, 1) == "/" then
+      return dir
+    end
+  end
+  return "/"
+end
+
+local function abs_path(path)
+  if path:sub(1, 1) == "/" then
+    return normalize_abs(path)
+  end
+  return normalize_abs(getcwd() .. "/" .. path)
+end
+
 local script_dir = dirname(arg[0] or ".")
 local repo_root = script_dir .. "/.."
 
@@ -68,6 +107,15 @@ if input ~= "-" then
   output = output or (input:gsub("%.lua$", "") .. ".nix")
 end
 
+if not output then
+  io.stderr:write("lua2nix: no output path (use -o when reading from stdin)\n")
+  os.exit(1)
+end
+
+local input_dir_abs = input == "-" and abs_path(".") or abs_path(dirname(input))
+local output_dir_abs = output == "-" and input_dir_abs or abs_path(dirname(output))
+lua2nix.set_input_dir(input_dir_abs)
+
 local chunk, load_err
 if input == "-" then
   chunk, load_err = load(io.read("*a"), "@stdin", "t")
@@ -86,7 +134,10 @@ if not ok then
 end
 
 local rendered_ok, rendered = xpcall(function()
-  return lua2nix.render_module(result)
+  return lua2nix.render_module(result, {
+    input_dir = input_dir_abs,
+    output_dir = output_dir_abs,
+  })
 end, debug.traceback)
 if not rendered_ok then
   io.stderr:write("lua2nix: " .. tostring(rendered) .. "\n")
@@ -96,11 +147,6 @@ end
 if output == "-" then
   io.write(rendered)
   os.exit(0)
-end
-
-if not output then
-  io.stderr:write("lua2nix: no output path (use -o when reading from stdin)\n")
-  os.exit(1)
 end
 
 local f, open_err = io.open(output, "wb")

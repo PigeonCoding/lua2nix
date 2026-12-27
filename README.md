@@ -2,15 +2,18 @@
 
 Configure Nix systems from Lua.
 
-Current progress: **milestone 3** (concrete values, symbolic Nix expressions,
-and control-flow/expression building). Lua runs as a config-time generator and
-emits a NixOS/Home Manager module.
+Current progress: **milestone 4** (modules, multiple modules, Lua imports, and
+path resolution). Lua runs as a config-time generator and emits a NixOS/Home
+Manager module.
 
 ## Usage
 
 ```sh
 ./bin/lua2nix examples/configuration.lua
 # writes examples/configuration.nix
+
+./bin/lua2nix examples/home-manager.lua
+# writes examples/home-manager.nix
 
 ./bin/lua2nix examples/configuration.lua -o -
 # print Nix to stdout
@@ -75,14 +78,18 @@ Generated Nix (abridged):
 
 - `nix.arg(name)` — reference a module argument.
   - `config`, `lib`, `pkgs` reference the standard module params directly.
-  - Other names (e.g. `inputs`) use `args.<name>`; pass them via `specialArgs`/`extraSpecialArgs`.
+  - Other names (e.g. `inputs`) use `args.<name>`; pass them via
+    `specialArgs` (NixOS) or `extraSpecialArgs` (Home Manager).
 - `expr.attr` / `expr["attr"]` — symbolic attribute selection (`pkgs.git`).
-- `fn(a, b)` on a symbolic function — Nix function application (`lib.mkIf cond value`).
+- `fn(a, b)` on a symbolic function — Nix function application
+  (`lib.mkIf cond value`).
 - `nix.raw(code)` — insert a raw Nix expression (escape hatch).
 - `nix.path(path)` — emit a Nix path literal (`./hardware-configuration.nix`).
 - `nix.null` — explicit Nix `null`.
-- `nix.list(values)` — force a Lua array table to a Nix list, including empty lists.
-- `nix.attrs(values)` — force a Lua table to a Nix attrset (rejects array-like tables).
+- `nix.list(values)` — force a Lua array table to a Nix list, including empty
+  lists.
+- `nix.attrs(values)` — force a Lua table to a Nix attrset (rejects array-like
+  tables).
 
 ### Expressions
 
@@ -90,7 +97,8 @@ Generated Nix (abridged):
 - Lua `..` maps to Nix `+` (string concatenation).
 - `nix.eq/ne/lt/le/gt/ge(a, b)` — symbolic comparisons.
 - `nix.and_/or_(a, b)` and `nix.not_(a)` — symbolic boolean operators.
-- `nix.if_condition(cond, then_value, else_value)` (alias `nix.if_`) — Nix `if ... then ... else ...`.
+- `nix.if_condition(cond, then_value, else_value)` (alias `nix.if_`) — Nix
+  `if ... then ... else ...`.
 - `nix.fn(name_or_names, callback)` — build a Nix lambda.
   - `nix.fn("x", function(x) return x + 1 end)` → `x: x + 1`
   - `nix.fn({"a", "b"}, function(a, b) ... end)` → `a: b: ...`
@@ -108,13 +116,34 @@ logic and comparisons.
 Plain Lua values still work: strings, numbers, booleans, tables (attrset/list),
 and arrays. Loops/functions/conditionals in Lua run at generation time.
 
+### Modules, imports, and paths
+
+- Returning a table produces a single module.
+- Returning an array of modules (or `nix.list { ... }`) produces a wrapper
+  module whose `imports` contains each generated module.
+- `nix.module(body)` wraps a body explicitly; useful inside module lists.
+- `nix.import(path, ...)` runs another Lua file at generation time and returns
+  its results. Relative paths resolve against the file currently executing.
+  The CLI also adds the config directory to `package.path`, so regular
+  `require("module")` works for sibling Lua modules.
+- `nix.path("...")` paths are written relative to the Lua file that created
+  them and rewritten relative to the generated Nix file's directory. Absolute
+  paths are left unchanged.
+- For flake inputs, pass `inputs` (or selected inputs) through
+  `specialArgs = { inherit inputs; };` in `nixosSystem`, or
+  `extraSpecialArgs = { inherit inputs; };` in Home Manager; then use
+  `nix.arg("inputs")` in Lua.
+
+### Home Manager
+
+The generated module format works for both NixOS and Home Manager. See
+`examples/home-manager.lua` and `examples/configuration.lua`.
+
 ## Current limitations
 
 - No `%`, `^`, `//`, bitwise, or length operators on symbolic values.
 - `nix.fn` only supports curried identifier parameters, not attrset patterns.
 - No Nix string interpolation helper / `let` / `with` / `rec` builders yet.
-- `nix.path` contents are emitted as written; relative path resolution against
-  the generated output file is not handled yet.
 - Tables with both integer and string keys are rejected.
 - Empty tables become Nix attribute sets `{ }`; use `nix.list({})` for an empty
   list.
@@ -127,5 +156,5 @@ and arrays. Loops/functions/conditionals in Lua run at generation time.
 lua tests/test.lua
 ```
 
-The generated example is also checked with `nix-instantiate --parse`, and a
+The generated examples are also checked with `nix-instantiate --parse`, and a
 symbolic fixture is evaluated with dummy module arguments.
