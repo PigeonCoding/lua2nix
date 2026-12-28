@@ -681,4 +681,95 @@ expect_error("invalid indent option", function()
   return lua2nix.render({}, { indent = -1 })
 end, "non-negative integer")
 
+-- Merging config fragments ------------------------------------------------
+
+eq(
+  lua2nix.render(lua2nix.merge(
+    {
+      a = { x = 1, nested = { keep = true } },
+      list = { "a" },
+      scalar = "main",
+    },
+    {
+      a = { y = 2, nested = { added = true } },
+      list = { "b" },
+      scalar = "fragment",
+    }
+  )),
+  [=[{
+  a = {
+    nested = {
+      added = true;
+      keep = true;
+    };
+    x = 1;
+    y = 2;
+  };
+  list = [
+    "a"
+    "b"
+  ];
+  scalar = "fragment";
+}
+]=],
+  "nix.merge recursive attrsets, list concat, and override"
+)
+
+eq(
+  lua2nix.render(lua2nix.merge(
+    { xs = lua2nix.list({ 1 }) },
+    { xs = lua2nix.list({ 2 }) }
+  )),
+  "{\n  xs = [\n    1\n    2\n  ];\n}\n",
+  "nix.merge concatenates explicit nix.list values"
+)
+
+eq(
+  lua2nix.render_module(lua2nix.module(lua2nix.merge(
+    lua2nix.module({ a = 1 }),
+    lua2nix.module({ b = 2 })
+  ))),
+  "{ config, lib, pkgs, ... }@args:\n{\n  a = 1;\n  b = 2;\n}\n",
+  "nix.merge unwraps nix.module wrappers"
+)
+
+eq(lua2nix.render(lua2nix.merge()), "{ }\n", "nix.merge with no arguments")
+eq(lua2nix.import_merge, lua2nix.merge, "nix.import_merge alias")
+
+lua2nix.set_input_dir(fixture_dir)
+local merged_fragment = lua2nix.merge(
+  { environment = { systemPackages = lua2nix.list({ pkgs.hello }) } },
+  "import-fragment.lua"
+)
+lua2nix.set_input_dir(nil)
+
+eq(
+  lua2nix.render_module(merged_fragment, {
+    input_dir = fixture_dir,
+    output_dir = fixture_dir,
+  }),
+  [=[{ config, lib, pkgs, ... }@args:
+{
+  environment = {
+    systemPackages = [
+      pkgs.hello
+      pkgs.git
+    ];
+  };
+  imports = [
+    ./hardware-configuration.nix
+  ];
+}
+]=],
+  "nix.merge imports and merges a Lua file path"
+)
+
+expect_error("nix.merge rejects mixing list and attrset", function()
+  return lua2nix.merge({ "a" }, { b = 1 })
+end, "cannot merge a Nix list")
+
+expect_error("nix.merge rejects empty path", function()
+  return lua2nix.merge({}, "")
+end, "must not be empty")
+
 print("all tests passed")

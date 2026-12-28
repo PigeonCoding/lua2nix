@@ -727,6 +727,128 @@ local function classify_table(t)
   return "set", string_count + dynamic_count
 end
 
+-- Merging config fragments -------------------------------------------------
+
+local function list_values_of(v)
+  if is_node(v) then
+    if node_data[v].kind == "list" then
+      return node_data[v].values, true
+    end
+    return nil, false
+  end
+  if type(v) ~= "table" then
+    return nil, false
+  end
+  local shape = classify_table(v)
+  if shape == "list" then
+    return v, false
+  end
+  return nil, false
+end
+
+local function concat_list_values(a, a_node, b, b_node)
+  local values = {}
+  for i = 1, #a do
+    values[i] = a[i]
+  end
+  local offset = #a
+  for i = 1, #b do
+    values[offset + i] = b[i]
+  end
+  if a_node or b_node then
+    return make_node("list", { values = values })
+  end
+  return values
+end
+
+local merge_pair
+local function merge_set_tables(a, b)
+  local result = {}
+  for k, v in pairs(a) do
+    result[k] = v
+  end
+  for k, v in pairs(b) do
+    if result[k] == nil then
+      result[k] = v
+    else
+      result[k] = merge_pair(result[k], v)
+    end
+  end
+  return result
+end
+
+merge_pair = function(a, b)
+  if is_node(a) and node_data[a].kind == "module" then
+    a = node_data[a].body
+  end
+  if is_node(b) and node_data[b].kind == "module" then
+    b = node_data[b].body
+  end
+
+  local a_list, a_node = list_values_of(a)
+  local b_list, b_node = list_values_of(b)
+  if a_list and b_list then
+    return concat_list_values(a_list, a_node, b_list, b_node)
+  end
+
+  if type(a) == "table" and not is_node(a) and type(b) == "table" and not is_node(b) then
+    local a_shape = classify_table(a)
+    local b_shape = classify_table(b)
+    if a_shape == "set" and b_shape == "set" then
+      return merge_set_tables(a, b)
+    end
+    if a_shape ~= b_shape then
+      error("nix.merge: cannot merge a Nix list with an attribute set", 0)
+    end
+  end
+
+  -- Non-table values (and symbolic expressions) are overridden by later args.
+  return b
+end
+
+local function merge_arg(value, index)
+  if type(value) == "string" then
+    if value == "" then
+      error("nix.merge: Lua file path argument #" .. index .. " must not be empty", 2)
+    end
+    local loaded = M.import(value)
+    if loaded == nil then
+      error("nix.merge: imported Lua file '" .. value .. "' returned nil", 2)
+    end
+    value = loaded
+  end
+  if value == nil then
+    error("nix.merge: argument #" .. index .. " is nil", 2)
+  end
+  if is_node(value) and node_data[value].kind == "module" then
+    value = node_data[value].body
+  end
+  return value
+end
+
+-- Deep-merge module/config tables into one table. String arguments are Lua
+-- files imported at generation time (relative to the current file), so a
+-- single CLI invocation can compile a main file plus every fragment it merges.
+-- Attrset keys merge recursively, list values concatenate, and later
+-- non-table values override earlier ones.
+function M.merge(...)
+  local args = pack(...)
+  if args.n == 0 then
+    return {}
+  end
+  local result
+  for i = 1, args.n do
+    local value = merge_arg(args[i], i)
+    if type(value) ~= "table" then
+      error("nix.merge: argument #" .. i .. " must be a table or Lua file path, got " .. type(value), 2)
+    end
+    result = result == nil and value or merge_pair(result, value)
+  end
+  return result
+end
+
+M.import_merge = M.merge
+
 local function indent(level, seen)
   if seen and seen.compact then
     return ""

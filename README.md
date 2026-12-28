@@ -165,6 +165,24 @@ and arrays. Loops/functions/conditionals in Lua run at generation time.
   its results. Relative paths resolve against the file currently executing.
   The CLI also adds the config directory to `package.path`, so regular
   `require("module")` works for sibling Lua modules.
+- `nix.merge(...)` (alias `nix.import_merge(...)`) deep-merges config/module
+  tables into one output module. String arguments are Lua file paths imported
+  and merged at generation time (relative to the current file), so compiling
+  only the main file also compiles everything it merges. Attribute sets merge
+  recursively, array values and `nix.list` values concatenate, and later
+  non-table values override earlier ones:
+
+  ```lua
+  -- main.lua
+  local nix = require("lua2nix")
+  return nix.merge({
+    networking = { hostName = "pigeon" };
+  }, "fragments/git.lua", "fragments/ssh.lua")
+  ```
+
+  `./bin/lua2nix main.lua` writes a single `main.nix` with the merged contents;
+  no separate fragment compilation or generated import of Lua fragments is
+  needed.
 - `nix.path("...")` paths are written relative to the Lua file that created
   them and rewritten relative to the generated Nix file's directory. Absolute
   paths are left unchanged.
@@ -279,6 +297,7 @@ lua2nix: cannot convert Lua value at foo.bar[2]: cannot convert Lua value of typ
 | `nix.mk_derivation(pkgs, attrs)` | `pkgs.stdenv.mkDerivation attrs` |
 | table / list of module tables | module wrapper with `imports` |
 | `nix.import("file.lua")` / `require` | runs Lua at generation time (no Nix code emitted) |
+| `nix.merge(table, "fragment.lua", ...)` | imports and deep-merges config fragments into one output module |
 
 Escape hatches:
 

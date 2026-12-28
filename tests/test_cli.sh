@@ -83,6 +83,45 @@ grep -Fq 'hostName = "pigeon-helper";' "$tmp/with-helpers.nix" \
 grep -Fq 'pkgs.ripgrep' "$tmp/with-helpers.nix" \
   || fail "Lua helper library did not add system packages"
 
+# nix.merge imports Lua fragments and merges them into the main generated file.
+cat > "$tmp/merge-fragment.lua" <<'LUA'
+local nix = require("lua2nix")
+local pkgs = nix.arg("pkgs")
+return {
+  environment = {
+    systemPackages = nix.list { pkgs.git };
+  };
+  services = {
+    openssh = {
+      enable = true;
+    };
+  };
+}
+LUA
+cat > "$tmp/merge-main.lua" <<'LUA'
+local nix = require("lua2nix")
+local pkgs = nix.arg("pkgs")
+return nix.merge({
+  networking = {
+    hostName = "merged-host";
+  };
+  environment = {
+    systemPackages = nix.list { pkgs.hello };
+  };
+}, "merge-fragment.lua")
+LUA
+./bin/lua2nix "$tmp/merge-main.lua" -o "$tmp/merge-main.nix" >/dev/null
+grep -Fq 'hostName = "merged-host";' "$tmp/merge-main.nix" \
+  || fail "nix.merge main config missing"
+grep -Fq 'pkgs.hello' "$tmp/merge-main.nix" \
+  || fail "nix.merge main packages missing"
+grep -Fq 'pkgs.git' "$tmp/merge-main.nix" \
+  || fail "nix.merge imported packages missing"
+grep -Fq 'openssh = {' "$tmp/merge-main.nix" \
+  || fail "nix.merge imported attrs missing"
+[ ! -e "$tmp/merge-fragment.nix" ] \
+  || fail "nix.merge should not generate a separate fragment file"
+
 # Rebuild wrapper regenerates first, then runs the given command.
 marker="$tmp/rebuilt"
 ./bin/lua2nix-rebuild examples/home-manager.lua -o "$tmp/rebuild.nix" -- \
@@ -170,6 +209,7 @@ if command -v nix-instantiate >/dev/null 2>&1; then
   parse_file "$tmp/out/configuration.nix"
   parse_file "$tmp/home-manager.nix"
   parse_file "$tmp/with-helpers.nix"
+  parse_file "$tmp/merge-main.nix"
   parse_file examples/with-helpers.nix
   parse_file "$tmp/symbolic.nix"
   parse_file "$tmp/advanced.nix"
