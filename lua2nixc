@@ -44,22 +44,16 @@ local function abs_path(path)
   return normalize_abs(getcwd() .. "/" .. path)
 end
 
--- local script_dir = dirname(arg[0] or ".")
--- local repo_root = script_dir .. "/.."
-
--- package.path = table.concat({
---   repo_root .. "/lua/?.lua",
---   repo_root .. "/lua/?/init.lua",
---   package.path,
--- }, ";")
-
--- local lua2nix = require("lua2nix")
-
--- Search $PATH for the lua2nix module (instead of using a path relative to
--- this script). For each PATH entry we probe both the entry itself and a
--- conventional `lua/` subdirectory for the module file / package dir.
+-- Search relative to this script first, then $PATH for the lua2nix module.
 do
   local search_paths = {}
+  local script_dir = dirname(arg[0] or ".")
+  for _, dir in ipairs({ script_dir, script_dir .. "/.." }) do
+    search_paths[#search_paths + 1] = dir .. "/?.lua"
+    search_paths[#search_paths + 1] = dir .. "/?/init.lua"
+    search_paths[#search_paths + 1] = dir .. "/lua/?.lua"
+    search_paths[#search_paths + 1] = dir .. "/lua/?/init.lua"
+  end
   local env_path = os.getenv("PATH") or ""
   for dir in env_path:gmatch("[^:]+") do
     if dir ~= "" then

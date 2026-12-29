@@ -431,7 +431,7 @@ generated files is more important than those tradeoffs.
 ./test
 ```
 
-`./test` runs the Lua unit tests on the current `lua` interpreter and on
+`./run-tests` runs the Lua unit tests on the current `lua` interpreter and on
 `lua5.4` when available (Nixpkgs' default Lua), then runs the CLI test script.
 The CLI tests cover deterministic generation, golden-file output
 (`tests/golden/symbolic.nix`, `tests/golden/advanced.nix`), `--check`,
