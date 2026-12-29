@@ -650,6 +650,101 @@ expect_error("nix.mk_derivation rejects bad attrs", function()
 end, "attrs table or expression")
 
 eq(
+  lua2nix.render(lua2nix.wrap_program(pkgs, "git")),
+  'pkgs.symlinkJoin {\n'
+    .. '  buildInputs = [\n'
+    .. '    pkgs.makeWrapper\n'
+    .. '  ];\n'
+    .. '  name = "git-wrapped";\n'
+    .. '  paths = [\n'
+    .. '    pkgs.git\n'
+    .. '  ];\n'
+    .. '  postBuild = "wrapProgram \\"$out/bin/git\\"";\n'
+    .. '}\n',
+  "nix.wrap_program default wrapper"
+)
+
+eq(lua2nix.wrapProgram, lua2nix.wrap_program, "nix.wrapProgram alias")
+
+eq(
+  lua2nix.render(lua2nix.wrap_program(pkgs, "git", {
+    binary = "git";
+    name = "git-custom";
+    path = { pkgs.openssh, "git" };
+    env = {
+      GIT_CONFIG_GLOBAL = "/dev/null";
+      GIT_PAGER = "cat";
+    };
+    unset = { "PAGER" };
+    flags = { "--no-pager", "--paginate" };
+  })),
+  [=[pkgs.symlinkJoin {
+  buildInputs = [
+    pkgs.makeWrapper
+  ];
+  name = "git-custom";
+  paths = [
+    pkgs.git
+  ];
+  postBuild = "wrapProgram \"$out/bin/git\" \\\n  --prefix PATH : \"${pkgs.lib.makeBinPath [ pkgs.openssh pkgs.git ]}\" \\\n  --set GIT_CONFIG_GLOBAL '/dev/null' \\\n  --set GIT_PAGER 'cat' \\\n  --unset PAGER \\\n  --add-flags '--no-pager --paginate'";
+}
+]=],
+  "nix.wrap_program options"
+)
+
+eq(
+  lua2nix.render(lua2nix.wrap_program(pkgs, pkgs.hello, {
+    binary = "hello";
+    env = { GREETING = name };
+    flags = { "--name", name };
+  })),
+  [=[pkgs.symlinkJoin {
+  buildInputs = [
+    pkgs.makeWrapper
+  ];
+  name = "hello-wrapped";
+  paths = [
+    pkgs.hello
+  ];
+  postBuild = "wrapProgram \"$out/bin/hello\" \\\n  --set GREETING \"${args.name}\" \\\n  --add-flags \"--name ${args.name}\"";
+}
+]=],
+  "nix.wrap_program symbolic package and values"
+)
+
+expect_error("nix.wrap_program rejects non-symbolic pkgs", function()
+  return lua2nix.wrap_program({}, "git")
+end, "symbolic pkgs expression")
+
+expect_error("nix.wrap_program rejects invalid program", function()
+  return lua2nix.wrap_program(pkgs, 42)
+end, "package name string or symbolic package expression")
+
+expect_error("nix.wrap_program requires binary for symbolic package", function()
+  return lua2nix.wrap_program(pkgs, pkgs.git)
+end, "binary")
+
+expect_error("nix.wrap_program rejects unknown option", function()
+  return lua2nix.wrap_program(pkgs, "git", { nope = true })
+end, "unknown option")
+
+expect_error("nix.wrap_program rejects conflicting aliases", function()
+  return lua2nix.wrap_program(pkgs, "git", { path = {}, runtimeInputs = {} })
+end, "only one")
+
+expect_error("nix.wrap_program rejects invalid env name", function()
+  return lua2nix.wrap_program(pkgs, "git", { env = { ["bad-name"] = "x" } })
+end, "invalid environment variable name")
+
+expect_error("nix.wrap_program rejects invalid env value", function()
+  return lua2nix.wrap_program(pkgs, "git", { env = { FOO = {} } })
+end, "must be a string")
+
+expect_error("nix.wrap_program rejects invalid path entry", function()
+  return lua2nix.wrap_program(pkgs, "git", { path = { 42 } })
+end, "path entry")
+
+eq(
   lua2nix.render({ a = 1, b = { "x", "y" } }, { compact = true }),
   '{ a = 1; b = [ "x" "y" ]; }\n',
   "compact rendering"

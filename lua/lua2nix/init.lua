@@ -849,6 +849,313 @@ end
 
 M.import_merge = M.merge
 
+-- Reusable program wrappers -------------------------------------------------
+
+local function as_array(value, what)
+  if is_node(value) then
+    if node_data[value].kind ~= "list" then
+      error(what .. " expects an array table or nix.list", 0)
+    end
+    return node_data[value].values
+  end
+  if type(value) ~= "table" then
+    error(what .. " expects an array table", 0)
+  end
+  local shape, count = classify_table(value)
+  if shape == "list" then
+    return value
+  end
+  if shape == "set" and count == 0 then
+    return {}
+  end
+  error(what .. " expects an array table", 0)
+end
+
+local function valid_env_name(name)
+  return type(name) == "string" and name:match("^[A-Za-z_][A-Za-z0-9_]*$") ~= nil
+end
+
+local function scalar_to_string(value, what)
+  local kind = type(value)
+  if kind == "string" then
+    return value
+  elseif kind == "number" then
+    return number_literal(value)
+  elseif kind == "boolean" then
+    return value and "true" or "false"
+  end
+  error(what .. " must be a string, number, boolean, or symbolic Nix expression", 0)
+end
+
+local function shell_single_quote(s)
+  return "'" .. s:gsub("'", "'\\''") .. "'"
+end
+
+local function shell_double_quote_escape(s)
+  return (s:gsub('[\\"$`]', '\\%0'))
+end
+
+-- Wrap a package executable with Nixpkgs makeWrapper. Returns a symbolic
+-- derivation (`pkgs.symlinkJoin { ... }`) that can be shared by multiple
+-- system configs, e.g. from a per-program Lua module:
+--
+--   return nix.wrap_program(pkgs, "git", {
+--     path = { pkgs.openssh };
+--     env = { GIT_PAGER = "cat" };
+--     flags = { "--no-pager" };
+--   })
+--
+-- `program` may be a package attribute name or a symbolic package expression.
+-- Options: name, binary/bin, path/runtimeInputs, env/set, unset, flags/addFlags.
+function M.wrap_program(pkgs, program, opts)
+  if not is_node(pkgs) then
+    error(
+      "nix.wrap_program expects a symbolic pkgs expression (e.g. nix.arg(\"pkgs\"))",
+      2
+    )
+  end
+  if opts == nil then
+    opts = {}
+  end
+  if type(opts) ~= "table" or is_node(opts) then
+    error("nix.wrap_program expects an options table", 2)
+  end
+
+  local allowed_opts = {
+    name = true,
+    binary = true,
+    bin = true,
+    path = true,
+    runtimeInputs = true,
+    env = true,
+    set = true,
+    unset = true,
+    flags = true,
+    addFlags = true,
+  }
+  for key in pairs(opts) do
+    if not allowed_opts[key] then
+      error("nix.wrap_program: unknown option: " .. tostring(key), 2)
+    end
+  end
+
+  local base
+  local default_binary
+  if type(program) == "string" then
+    if program == "" then
+      error("nix.wrap_program expects a non-empty package name", 2)
+    end
+    base = pkgs[program]
+    default_binary = program
+  elseif is_node(program) then
+    base = program
+  else
+    error(
+      "nix.wrap_program expects a package name string or symbolic package expression, got "
+        .. type(program),
+      2
+    )
+  end
+
+  if opts.binary ~= nil and opts.bin ~= nil then
+    error("nix.wrap_program: specify only one of 'binary' or 'bin'", 2)
+  end
+  local binary = opts.binary
+  if binary == nil then
+    binary = opts.bin
+  end
+  if binary == nil then
+    binary = default_binary
+  end
+  if binary == nil then
+    error("nix.wrap_program: 'binary' is required when wrapping a symbolic package", 2)
+  end
+  if type(binary) ~= "string" or binary == "" then
+    error("nix.wrap_program: 'binary' must be a non-empty string", 2)
+  end
+  if binary:sub(1, 1) == "/" or not binary:match("^[A-Za-z0-9_./+%-]+$") then
+    error("nix.wrap_program: invalid binary name: " .. binary, 2)
+  end
+
+  local wrapped_name = opts.name
+  if wrapped_name == nil then
+    wrapped_name = binary .. "-wrapped"
+  end
+  if type(wrapped_name) ~= "string" and not is_node(wrapped_name) then
+    error("nix.wrap_program: 'name' must be a string or symbolic Nix expression", 2)
+  end
+  if type(wrapped_name) == "string" and wrapped_name == "" then
+    error("nix.wrap_program: 'name' must not be empty", 2)
+  end
+
+  if opts.path ~= nil and opts.runtimeInputs ~= nil then
+    error("nix.wrap_program: specify only one of 'path' or 'runtimeInputs'", 2)
+  end
+  local raw_paths = opts.path
+  if raw_paths == nil then
+    raw_paths = opts.runtimeInputs
+  end
+  local path_values = {}
+  if raw_paths ~= nil then
+    path_values = as_array(raw_paths, "nix.wrap_program 'path'")
+  end
+  local path_packages = {}
+  for i = 1, #path_values do
+    local entry = path_values[i]
+    if type(entry) == "string" then
+      if entry == "" then
+        error("nix.wrap_program: path entry #" .. i .. " must not be empty", 2)
+      end
+      path_packages[i] = pkgs[entry]
+    elseif is_node(entry) then
+      path_packages[i] = entry
+    else
+      error(
+        "nix.wrap_program: path entry #"
+          .. i
+          .. " must be a package name or symbolic Nix expression",
+        2
+      )
+    end
+  end
+
+  if opts.env ~= nil and opts.set ~= nil then
+    error("nix.wrap_program: specify only one of 'env' or 'set'", 2)
+  end
+  local raw_env = opts.env
+  if raw_env == nil then
+    raw_env = opts.set
+  end
+  local env_keys = {}
+  if raw_env ~= nil then
+    if type(raw_env) ~= "table" or is_node(raw_env) then
+      error("nix.wrap_program: 'env' must be a string-keyed table", 2)
+    end
+    for key in pairs(raw_env) do
+      if not valid_env_name(key) then
+        error("nix.wrap_program: invalid environment variable name: " .. tostring(key), 2)
+      end
+      env_keys[#env_keys + 1] = key
+    end
+    table.sort(env_keys)
+  end
+
+  local unset_names = {}
+  if opts.unset ~= nil then
+    local raw_unset = opts.unset
+    if type(raw_unset) == "string" then
+      raw_unset = { raw_unset }
+    end
+    local unset_values = as_array(raw_unset, "nix.wrap_program 'unset'")
+    for i = 1, #unset_values do
+      local name = unset_values[i]
+      if not valid_env_name(name) then
+        error("nix.wrap_program: invalid environment variable name to unset: " .. tostring(name), 2)
+      end
+      unset_names[i] = name
+    end
+  end
+
+  if opts.flags ~= nil and opts.addFlags ~= nil then
+    error("nix.wrap_program: specify only one of 'flags' or 'addFlags'", 2)
+  end
+  local raw_flags = opts.flags
+  if raw_flags == nil then
+    raw_flags = opts.addFlags
+  end
+  local flag_values = {}
+  if raw_flags ~= nil then
+    if type(raw_flags) == "string" then
+      flag_values = { raw_flags }
+    elseif is_node(raw_flags) and node_data[raw_flags].kind ~= "list" then
+      flag_values = { raw_flags }
+    else
+      flag_values = as_array(raw_flags, "nix.wrap_program 'flags'")
+    end
+  end
+  for i = 1, #flag_values do
+    local flag = flag_values[i]
+    if not is_node(flag) then
+      scalar_to_string(flag, "nix.wrap_program flag #" .. i)
+    end
+  end
+
+  local parts = {}
+  local function add(text)
+    parts[#parts + 1] = text
+  end
+  local function add_inline(expr)
+    parts[#parts + 1] = make_node("inline", { value = expr })
+  end
+
+  add('wrapProgram "$out/bin/' .. binary .. '"')
+
+  if #path_packages > 0 then
+    add(' \\\n  --prefix PATH : "')
+    add_inline(pkgs.lib.makeBinPath(M.list(path_packages)))
+    add('"')
+  end
+
+  for _, key in ipairs(env_keys) do
+    add(' \\\n  --set ' .. key .. ' ')
+    local value = raw_env[key]
+    if is_node(value) then
+      add('"')
+      add_inline(value)
+      add('"')
+    else
+      add(shell_single_quote(scalar_to_string(value, "nix.wrap_program environment value for " .. key)))
+    end
+  end
+
+  for _, name in ipairs(unset_names) do
+    add(' \\\n  --unset ' .. name)
+  end
+
+  if #flag_values > 0 then
+    add(' \\\n  --add-flags ')
+    local has_expr = false
+    for i = 1, #flag_values do
+      if is_node(flag_values[i]) then
+        has_expr = true
+        break
+      end
+    end
+    if has_expr then
+      add('"')
+      for i = 1, #flag_values do
+        if i > 1 then
+          add(" ")
+        end
+        local flag = flag_values[i]
+        if is_node(flag) then
+          add_inline(flag)
+        else
+          add(shell_double_quote_escape(scalar_to_string(flag, "nix.wrap_program flag #" .. i)))
+        end
+      end
+      add('"')
+    else
+      local pieces = {}
+      for i = 1, #flag_values do
+        pieces[i] = scalar_to_string(flag_values[i], "nix.wrap_program flag #" .. i)
+      end
+      add(shell_single_quote(table.concat(pieces, " ")))
+    end
+  end
+
+  local script = M.interpolate(unpack_values(parts, 1, #parts))
+  local attrs = {
+    name = wrapped_name,
+    paths = M.list({ base }),
+    buildInputs = M.list({ pkgs.makeWrapper }),
+    postBuild = script,
+  }
+  return pkgs.symlinkJoin(attrs)
+end
+
+M.wrapProgram = M.wrap_program
+
 local function indent(level, seen)
   if seen and seen.compact then
     return ""
@@ -874,6 +1181,7 @@ end
 local emit_value
 local emit_atom
 local emit_value_inner
+local emit_compact
 
 local function emit_inherit(d, key, level, seen)
   if type(key) ~= "string" or not is_ident(key) or keywords[key] then
@@ -1307,6 +1615,8 @@ local function emit_node(node, level, seen)
     return emit_list_table(d.values, level, seen, "nix.list")
   elseif kind == "attrs" then
     return emit_set_table(d.value, level, seen, true)
+  elseif kind == "inline" then
+    return emit_compact(d.value, level, seen)
   else
     error("unknown Nix AST node kind: " .. tostring(kind))
   end
@@ -1353,6 +1663,19 @@ emit_value = function(v, level, seen)
     error(conversion_path_prefix .. path .. ": " .. cleaned, 0)
   end
   error(cleaned, 0)
+end
+
+-- Render an embedded expression on one line (used by string interpolation
+-- inside generated shell snippets).
+emit_compact = function(v, level, seen)
+  local inner = {
+    path = seen.path,
+    indent = seen.indent,
+    compact = true,
+    input_dir = seen.input_dir,
+    output_dir = seen.output_dir,
+  }
+  return emit_value(v, level, inner)
 end
 
 -- Public rendering --------------------------------------------------------

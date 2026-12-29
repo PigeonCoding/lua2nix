@@ -71,13 +71,55 @@ if ./bin/lua2nix examples/configuration.lua -o - --check >/dev/null 2>&1; then
   fail "--check should reject stdout output"
 fi
 
-# CLI imports Lua fragments relative to the config file.
+# Example configs reuse the shared wrapped-program module.
 ./bin/lua2nix examples/home-manager.lua -o "$tmp/home-manager.nix" >/dev/null
-grep -q 'userName = "Pigeon";' "$tmp/home-manager.nix" \
-  || fail "imported Home Manager fragment was not generated"
+grep -Fq 'pkgs.symlinkJoin' "$tmp/home-manager.nix" \
+  || fail "home-manager example did not include the wrapped program"
+grep -Fq 'pkgs.fd' "$tmp/home-manager.nix" \
+  || fail "home-manager example packages missing"
+
+# CLI imports Lua fragments relative to the config file.
+cat > "$tmp/import-fragment.lua" <<'LUA'
+local nix = require("lua2nix")
+local pkgs = nix.arg("pkgs")
+return {
+  environment = { systemPackages = nix.list { pkgs.git } };
+}
+LUA
+cat > "$tmp/import-main.lua" <<'LUA'
+local nix = require("lua2nix")
+local fragment = nix.import("import-fragment.lua")
+return { nix.module(fragment) }
+LUA
+./bin/lua2nix "$tmp/import-main.lua" -o "$tmp/import-main.nix" >/dev/null
+grep -Fq 'pkgs.git' "$tmp/import-main.nix" \
+  || fail "imported Lua fragment was not generated"
 
 # Lua helper libraries resolve with require() relative to the config.
-./bin/lua2nix examples/with-helpers.lua -o "$tmp/with-helpers.nix" >/dev/null
+cat > "$tmp/helpers.lua" <<'LUA'
+local nix = require("lua2nix")
+local M = {}
+function M.systemPackages(pkgs, names)
+  local packages = {}
+  for _, name in ipairs(names) do
+    packages[#packages + 1] = pkgs[name]
+  end
+  return nix.list(packages)
+end
+return M
+LUA
+cat > "$tmp/with-helpers.lua" <<'LUA'
+local nix = require("lua2nix")
+local helpers = require("helpers")
+local pkgs = nix.arg("pkgs")
+return {
+  networking = { hostName = "pigeon-helper" };
+  environment = {
+    systemPackages = helpers.systemPackages(pkgs, { "git", "ripgrep" });
+  };
+}
+LUA
+./bin/lua2nix "$tmp/with-helpers.lua" -o "$tmp/with-helpers.nix" >/dev/null
 grep -Fq 'hostName = "pigeon-helper";' "$tmp/with-helpers.nix" \
   || fail "Lua helper library config was not generated"
 grep -Fq 'pkgs.ripgrep' "$tmp/with-helpers.nix" \
@@ -208,9 +250,9 @@ if command -v nix-instantiate >/dev/null 2>&1; then
   }
   parse_file "$tmp/out/configuration.nix"
   parse_file "$tmp/home-manager.nix"
+  parse_file "$tmp/import-main.nix"
   parse_file "$tmp/with-helpers.nix"
   parse_file "$tmp/merge-main.nix"
-  parse_file examples/with-helpers.nix
   parse_file "$tmp/symbolic.nix"
   parse_file "$tmp/advanced.nix"
   parse_file "$tmp/advanced-compact.nix"

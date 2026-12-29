@@ -22,9 +22,6 @@ a NixOS/Home Manager module.
 ./bin/lua2nix examples/configuration.lua --check
 # verify the generated file is up to date without writing it
 
-./bin/lua2nix examples/with-helpers.lua
-# configs can require Lua helper libraries next to the config file
-
 ./bin/lua2nix examples/configuration.lua -o - --compact
 # compact single-line output
 
@@ -142,6 +139,50 @@ Generated Nix (abridged):
   lambda.
 - `nix.mk_derivation(pkgs, attrs)` (alias `nix.mkDerivation`) — convenience
   wrapper for `pkgs.stdenv.mkDerivation attrs`.
+- `nix.wrap_program(pkgs, program, opts)` (alias `nix.wrapProgram`) — build a
+  reusable package wrapper around an executable using Nixpkgs `makeWrapper`
+  (`pkgs.symlinkJoin` + `wrapProgram`). `program` is a package attribute name or
+  a symbolic package expression; pass `binary` when it cannot be inferred from
+  the package name. Options:
+  - `name` — wrapped package name (default `<binary>-wrapped`).
+  - `binary` / `bin` — executable in `$out/bin` to wrap.
+  - `path` / `runtimeInputs` — packages added to `PATH` via
+    `--prefix PATH : ${pkgs.lib.makeBinPath [...]}`. Entries may be symbolic
+    packages or package attribute names.
+  - `env` / `set` — table of environment variables emitted as `--set KEY VALUE`.
+  - `unset` — string or array of environment variable names emitted as
+    `--unset KEY`.
+  - `flags` / `addFlags` — string or array of extra CLI flags emitted as
+    `--add-flags`.
+
+  This makes it easy to keep one reusable Lua module per customized program and
+  use it from multiple system configs. See `examples/programs/git.lua`, which is
+  shared by both `examples/configuration.lua` and `examples/home-manager.lua`:
+
+  ```lua
+  -- programs/git.lua
+  local nix = require("lua2nix")
+  local pkgs = nix.arg("pkgs")
+
+  return nix.wrap_program(pkgs, "git", {
+    path = { pkgs.openssh };
+    env = { GIT_PAGER = "cat" };
+    flags = { "--no-pager" };
+  })
+  ```
+
+  ```lua
+  -- configuration.lua
+  local nix = require("lua2nix")
+  local pkgs = nix.arg("pkgs")
+  local git = require("programs.git")
+
+  return {
+    environment = {
+      systemPackages = nix.list { git, pkgs.firefox };
+    };
+  }
+  ```
 - `nix.concat(...)` — fold string/number concatenation with Nix `+`.
 - `nix.list_concat(...)` — fold list concatenation with Nix `++`.
 - `nix.update(...)` — fold attrset update with Nix `//`.
@@ -203,7 +244,7 @@ modules next to the config. The CLI adds the config directory to `package.path`,
 so `require("helpers")` loads `helpers.lua` (or `helpers/init.lua`).
 
 ```lua
--- examples/helpers.lua
+-- helpers.lua
 local nix = require("lua2nix")
 local M = {}
 
@@ -219,7 +260,7 @@ return M
 ```
 
 ```lua
--- examples/with-helpers.lua
+-- config.lua
 local nix = require("lua2nix")
 local helpers = require("helpers")
 local pkgs = nix.arg("pkgs")
@@ -231,9 +272,9 @@ return {
 }
 ```
 
-See `examples/helpers.lua` and `examples/with-helpers.lua` (plus generated
-`examples/with-helpers.nix`). Use `nix.import("fragment.lua")` when the helper
-is a Lua config fragment returning a module or value.
+Ordinary helper libraries can use `require`. See `examples/programs/git.lua` for
+a shared per-program module loaded this way. Use `nix.import("fragment.lua")`
+when the helper is a Lua config fragment returning a module or value.
 
 ## Rendering options
 
@@ -295,6 +336,7 @@ lua2nix: cannot convert Lua value at foo.bar[2]: cannot convert Lua value of typ
 | `nix.dynamic_key(expr)` as a table key | `${expr} = value;` |
 | `nix.overlay(fn)` | `final: prev: ...` |
 | `nix.mk_derivation(pkgs, attrs)` | `pkgs.stdenv.mkDerivation attrs` |
+| `nix.wrap_program(pkgs, program, opts)` | `pkgs.symlinkJoin { ... postBuild = "wrapProgram ..."; }` |
 | table / list of module tables | module wrapper with `imports` |
 | `nix.import("file.lua")` / `require` | runs Lua at generation time (no Nix code emitted) |
 | `nix.merge(table, "fragment.lua", ...)` | imports and deep-merges config fragments into one output module |

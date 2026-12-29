@@ -100,6 +100,7 @@ from Lua values + symbolic Nix expressions.
 - [x] Nix `rec` attrsets support
 - [x] `inherit` emission support
 - [x] Nix derivation/package helper DSL on top of `pkgs.stdenv.mkDerivation`
+- [x] Reusable `nix.wrap_program` (`wrapProgram`/`makeWrapper`) wrapper helper
 - [x] Overlay helpers using `nix.fn("final", ...)` / `prev`
 - [x] Dynamic attribute names (`nix.dynamic_key(expr)`)
 - [ ] Source maps / line references to original Lua file in generated Nix comments (deferred; runtime errors include Lua file/line)

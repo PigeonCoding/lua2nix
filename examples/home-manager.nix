@@ -1,37 +1,27 @@
 { config, lib, pkgs, ... }@args:
 {
-  imports = [
-    ({ config, lib, pkgs, ... }@args:
-    {
-      home = {
-        homeDirectory = "/home/pigeon";
-        packages = [
-          pkgs.ripgrep
-          pkgs.fd
+  home = {
+    homeDirectory = "/home/pigeon";
+    packages = [
+      (pkgs.symlinkJoin {
+        buildInputs = [
+          pkgs.makeWrapper
         ];
-        stateVersion = "25.05";
-        username = "pigeon";
-      };
-      programs = {
-        ssh = {
-          enable = true;
-        };
-      };
-    })
-    ({ config, lib, pkgs, ... }@args:
-    {
-      home = {
-        packages = [
+        name = "git-wrapped";
+        paths = [
           pkgs.git
         ];
-      };
-      programs = {
-        git = {
-          enable = true;
-          userEmail = "pigeon@example.com";
-          userName = "Pigeon";
-        };
-      };
-    })
-  ];
+        postBuild = "wrapProgram \"$out/bin/git\" \\\n  --prefix PATH : \"${pkgs.lib.makeBinPath [ pkgs.openssh ]}\" \\\n  --set GIT_PAGER 'cat' \\\n  --add-flags '--no-pager'";
+      })
+      pkgs.fd
+      pkgs.ripgrep
+    ];
+    stateVersion = "25.05";
+    username = "pigeon";
+  };
+  programs = {
+    ssh = {
+      enable = true;
+    };
+  };
 }
