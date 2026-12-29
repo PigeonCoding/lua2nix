@@ -115,7 +115,7 @@ node_mt.__index = function(self, key)
   if type(key) ~= "string" then
     error(
       "lua2nix: symbolic Nix expressions can only be indexed with string attribute names, got "
-        .. type(key),
+      .. type(key),
       2
     )
   end
@@ -204,8 +204,8 @@ for metamethod, op in pairs(unsupported_ops) do
   node_mt[metamethod] = function()
     error(
       "lua2nix: Lua operator '"
-        .. symbol
-        .. "' on a symbolic Nix expression is not supported yet; use nix.raw(...)",
+      .. symbol
+      .. "' on a symbolic Nix expression is not supported yet; use nix.raw(...)",
       2
     )
   end
@@ -439,8 +439,8 @@ M.if_ = M.if_condition
 
 local function is_fn_pattern_spec(v)
   return type(v) == "table"
-    and not is_node(v)
-    and (v.params ~= nil or v.ellipsis ~= nil or v.bind ~= nil)
+      and not is_node(v)
+      and (v.params ~= nil or v.ellipsis ~= nil or v.bind ~= nil)
 end
 
 function M.fn(...)
@@ -542,8 +542,8 @@ function M.fn(...)
         if default == nil then
           error(
             "nix.fn: default for pattern parameter '"
-              .. param.name
-              .. "' returned nil; use nix.null",
+            .. param.name
+            .. "' returned nil; use nix.null",
             2
           )
         end
@@ -971,7 +971,7 @@ function M.wrap_program(pkgs, program, opts)
   else
     error(
       "nix.wrap_program expects a package name string or symbolic package expression, got "
-        .. type(program),
+      .. type(program),
       2
     )
   end
@@ -1031,8 +1031,8 @@ function M.wrap_program(pkgs, program, opts)
     else
       error(
         "nix.wrap_program: path entry #"
-          .. i
-          .. " must be a package name or symbolic Nix expression",
+        .. i
+        .. " must be a package name or symbolic Nix expression",
         2
       )
     end
@@ -1434,10 +1434,10 @@ local function emit_op(node, level, seen)
     return d.op .. " " .. emit_atom(operands[1], level, seen)
   elseif operands.n == 2 then
     return emit_atom(operands[1], level, seen)
-      .. " "
-      .. d.op
-      .. " "
-      .. emit_atom(operands[2], level, seen)
+        .. " "
+        .. d.op
+        .. " "
+        .. emit_atom(operands[2], level, seen)
   end
   error("invalid Nix operator operand count: " .. tostring(operands.n))
 end
@@ -1445,11 +1445,11 @@ end
 local function emit_if(node, level, seen)
   local d = node_data[node]
   return "if "
-    .. emit_atom(d.condition, level, seen)
-    .. " then "
-    .. emit_atom(d.then_value, level, seen)
-    .. " else "
-    .. emit_atom(d.else_value, level, seen)
+      .. emit_atom(d.condition, level, seen)
+      .. " then "
+      .. emit_atom(d.then_value, level, seen)
+      .. " else "
+      .. emit_atom(d.else_value, level, seen)
 end
 
 local function emit_lambda(node, level, seen)
@@ -1525,9 +1525,9 @@ end
 local function emit_with(node, level, seen)
   local d = node_data[node]
   return "with "
-    .. emit_atom(d.scope, level, seen)
-    .. "; "
-    .. emit_value(d.body, level, seen)
+      .. emit_atom(d.scope, level, seen)
+      .. "; "
+      .. emit_value(d.body, level, seen)
 end
 
 local function emit_interpolate(node, level, seen)
@@ -1795,9 +1795,9 @@ local function render_module_list(items, seen)
     else
       error(
         "top-level module list element #"
-          .. i
-          .. " must be a table or nix.module(...), got "
-          .. type(item)
+        .. i
+        .. " must be a table or nix.module(...), got "
+        .. type(item)
       )
     end
   end
@@ -1843,5 +1843,24 @@ end
 function M.render(value, opts)
   return emit_value(value, 0, new_seen(opts)) .. "\n"
 end
+
+-- Resolve a dotted Nix attribute path below a value (usually `pkgs`).
+function M.p(base, path)
+  local v = base
+  for seg in path:gmatch("[^%.]+") do
+    v = v[seg]
+  end
+  return v
+end
+
+-- Build a pkgs list from a list of dotted names.
+function M.pkgs_list(pkgs, names)
+  local out = {}
+  for i, name in ipairs(names) do
+    out[i] = M.p(pkgs, name)
+  end
+  return M.list(out)
+end
+
 
 return M
