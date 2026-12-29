@@ -44,22 +44,18 @@ for _, name in ipairs({ "ripgrep", "fd" }) do
   packages[#packages + 1] = pkgs[name]
 end
 
-return {
-  imports = nix.list {
-    nix.path("./hardware-configuration.nix"),
-  };
-  networking = { hostName = "pigeon" };
-  boot = {
-    loader = {
-      ["systemd-boot"] = { enable = lib.mkDefault(true) };
-    };
-  };
-  environment = {
-    systemPackages = nix.list(packages);
-  };
-  services.openssh = { enable = true };
-  system.stateVersion = "25.05";
+local cfg = nix.config()
+
+cfg.imports = nix.list {
+  nix.path("./hardware-configuration.nix"),
 }
+cfg.networking.hostName = "pigeon"
+cfg.boot.loader["systemd-boot"].enable = lib.mkDefault(true)
+cfg.environment.systemPackages = nix.list(packages)
+cfg.services.openssh.enable = true
+cfg.system.stateVersion = "25.05"
+
+return cfg
 ```
 
 Generated Nix (abridged):
@@ -103,6 +99,16 @@ Generated Nix (abridged):
   lists.
 - `nix.attrs(values)` — force a Lua table to a Nix attrset (rejects array-like
   tables).
+- `nix.config()` — return a mutable config table that auto-creates nested
+  tables on access, allowing chained assignments instead of deeply nested
+  table literals:
+
+  ```lua
+  local cfg = nix.config()
+  cfg.services.displayManager.sddm.enable = true
+  cfg.networking.hostName = "pigeon"
+  return cfg
+  ```
 
 ### Expressions
 
@@ -316,6 +322,7 @@ lua2nix: cannot convert Lua value at foo.bar[2]: cannot convert Lua value of typ
 | strings, numbers, booleans | strings, integers/floats, booleans |
 | array table / `nix.list { ... }` | list `[ ... ]` |
 | string-keyed table / `nix.attrs { ... }` | attrset `{ ... }` |
+| `nix.config()` chained assignment | nested attrsets |
 | `nix.null` | `null` |
 | `nix.path("./file.nix")` | path literal, rewritten relative to output |
 | `nix.arg("pkgs")` | `pkgs` (or `args.<name>` for extra args) |

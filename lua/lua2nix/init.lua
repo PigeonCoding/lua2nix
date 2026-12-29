@@ -211,7 +211,7 @@ for metamethod, op in pairs(unsupported_ops) do
   end
 end
 
-local unpack_values = table.unpack or unpack
+local unpack_values = table.unpack
 
 local function valid_arg_name(name)
   return type(name) == "string" and name ~= ""
@@ -325,6 +325,25 @@ function M.attrs(value)
     error("nix.attrs expects a Lua table", 2)
   end
   return make_node("attrs", { value = value })
+end
+
+-- Returns a mutable Lua table that auto-creates nested tables on access, so
+-- configs can use chained assignment instead of deeply nested table literals:
+--
+--   local cfg = nix.config()
+--   cfg.services.displayManager.sddm.enable = true
+--   cfg.system.stateVersion = "25.05"
+--   return cfg
+local auto_table_mt = {}
+
+auto_table_mt.__index = function(self, key)
+  local child = setmetatable({}, auto_table_mt)
+  rawset(self, key, child)
+  return child
+end
+
+function M.config()
+  return setmetatable({}, auto_table_mt)
 end
 
 function M.rec_attrs(value)

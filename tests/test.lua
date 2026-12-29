@@ -53,6 +53,35 @@ eq(
   "module wrapper"
 )
 
+local chained = lua2nix.config()
+chained.services.displayManager.sddm.enable = true
+chained.services.displayManager.sddm.theme = "catppuccin"
+chained.networking.hostName = "pigeon"
+eq(
+  lua2nix.render_module(chained),
+  '{ config, lib, pkgs, ... }@args:\n'
+    .. '{\n'
+    .. '  networking = {\n'
+    .. '    hostName = "pigeon";\n'
+    .. '  };\n'
+    .. '  services = {\n'
+    .. '    displayManager = {\n'
+    .. '      sddm = {\n'
+    .. '        enable = true;\n'
+    .. '        theme = "catppuccin";\n'
+    .. '      };\n'
+    .. '    };\n'
+    .. '  };\n'
+    .. '}\n',
+  "chained config assignment"
+)
+
+eq(
+  lua2nix.render(chained, { compact = true }),
+  '{ networking = { hostName = "pigeon"; }; services = { displayManager = { sddm = { enable = true; theme = "catppuccin"; }; }; }; }\n',
+  "chained config compact rendering"
+)
+
 expect_error("mixed table rejected", function()
   return lua2nix.render({ [1] = "a", foo = "b" })
 end, "mixed")

@@ -2,19 +2,17 @@ local nix = require("lua2nix")
 local pkgs = nix.arg("pkgs")
 local git = require("programs.git")
 
-return {
-  home = {
-    username = "pigeon";
-    homeDirectory = "/home/pigeon";
-    stateVersion = "25.05";
-    packages = nix.list {
-      git;
-      pkgs.fd;
-      pkgs.ripgrep;
-    };
-  };
+local cfg = nix.config()
 
-  programs = {
-    ssh = { enable = true };
-  };
+cfg.home.username = "pigeon"
+cfg.home.homeDirectory = "/home/pigeon"
+cfg.home.stateVersion = "25.05"
+cfg.home.packages = nix.list {
+  git;
+  pkgs.fd;
+  pkgs.ripgrep;
 }
+
+cfg.programs.ssh.enable = true
+
+return cfg
