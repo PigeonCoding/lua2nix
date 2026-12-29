@@ -61,7 +61,7 @@ return cfg
 Generated Nix (abridged):
 
 ```nix
-{ config, lib, pkgs, ... }@args:
+{ lib, pkgs, ... }:
 {
   boot = {
     loader = {
@@ -204,7 +204,9 @@ and arrays. Loops/functions/conditionals in Lua run at generation time.
 
 ### Modules, imports, and paths
 
-- Returning a table produces a single module.
+- Returning a table produces a single module. The generated module header only
+  includes module arguments that the body actually references (`config`, `lib`,
+  `pkgs`), plus `@args` when extra arguments are used.
 - Returning an array of modules (or `nix.list { ... }`) produces a wrapper
   module whose `imports` contains each generated module.
 - `nix.module(body)` wraps a body explicitly; useful inside module lists.

@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }@args:
+{ pkgs, ... }:
 {
   home = {
     homeDirectory = "/home/pigeon";

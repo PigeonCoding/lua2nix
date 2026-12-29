@@ -1324,15 +1324,41 @@ local direct_args = {
   lib = true,
   pkgs = true,
 }
+local direct_arg_order = { "config", "lib", "pkgs" }
 
-local function emit_arg(node)
+local function mark_args_used(seen)
+  if seen and seen.arg_usage then
+    seen.arg_usage.extra = true
+  end
+end
+
+local function mark_param_used(seen, name)
+  if seen and seen.arg_usage then
+    seen.arg_usage.params[name] = true
+  end
+end
+
+local function mark_text_identifiers(text, seen)
+  for token in text:gmatch("[A-Za-z_][A-Za-z0-9_'%-]*") do
+    if token == "args" then
+      mark_args_used(seen)
+    elseif direct_args[token] then
+      mark_param_used(seen, token)
+    end
+  end
+end
+
+local function emit_arg(node, seen)
   local name = node_data[node].name
   if name == "args" then
+    mark_args_used(seen)
     return "args"
   end
   if direct_args[name] then
+    mark_param_used(seen, name)
     return name
   end
+  mark_args_used(seen)
   return "args." .. attr_segment(name)
 end
 
@@ -1584,19 +1610,38 @@ end
 
 local function emit_module(node, level, seen)
   local d = node_data[node]
+  local previous_usage = seen.arg_usage
+  local usage = { extra = false, params = {} }
+  seen.arg_usage = usage
   local body = emit_value(d.body, level, seen)
-  if seen.compact then
-    return "{ config, lib, pkgs, ... }@args: " .. body
+  seen.arg_usage = previous_usage
+  local params = {}
+  for _, name in ipairs(direct_arg_order) do
+    if usage.params[name] then
+      params[#params + 1] = name
+    end
   end
-  return "{ config, lib, pkgs, ... }@args:\n" .. indent(level, seen) .. body
+  params[#params + 1] = "..."
+  local pattern = "{ " .. table.concat(params, ", ") .. " }"
+  if usage.extra then
+    pattern = pattern .. "@args"
+  end
+  local header = pattern .. ":"
+  if seen.compact then
+    return header .. " " .. body
+  end
+  return header .. "\n" .. indent(level, seen) .. body
 end
 
 local function emit_node(node, level, seen)
   local d = node_data[node]
   local kind = d.kind
   if kind == "arg" then
-    return emit_arg(node)
+    return emit_arg(node, seen)
   elseif kind == "var" then
+    if d.name == "args" then
+      mark_args_used(seen)
+    end
     return d.name
   elseif kind == "select" then
     return emit_select(node, level, seen)
@@ -1625,6 +1670,7 @@ local function emit_node(node, level, seen)
   elseif kind == "dynamic_key" then
     error("nix.dynamic_key can only be used as an attrset key", 0)
   elseif kind == "raw" then
+    mark_text_identifiers(d.code, seen)
     return d.code
   elseif kind == "path" then
     return resolve_path(d, seen)
@@ -1693,6 +1739,7 @@ emit_compact = function(v, level, seen)
     compact = true,
     input_dir = seen.input_dir,
     output_dir = seen.output_dir,
+    arg_usage = seen.arg_usage,
   }
   return emit_value(v, level, inner)
 end

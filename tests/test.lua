@@ -49,7 +49,7 @@ eq(
 
 eq(
   lua2nix.render_module({ networking = { hostName = "host" } }),
-  '{ config, lib, pkgs, ... }@args:\n{\n  networking = {\n    hostName = "host";\n  };\n}\n',
+  '{ ... }:\n{\n  networking = {\n    hostName = "host";\n  };\n}\n',
   "module wrapper"
 )
 
@@ -59,7 +59,7 @@ chained.services.displayManager.sddm.theme = "catppuccin"
 chained.networking.hostName = "pigeon"
 eq(
   lua2nix.render_module(chained),
-  '{ config, lib, pkgs, ... }@args:\n'
+  '{ ... }:\n'
     .. '{\n'
     .. '  networking = {\n'
     .. '    hostName = "pigeon";\n'
@@ -80,6 +80,12 @@ eq(
   lua2nix.render(chained, { compact = true }),
   '{ networking = { hostName = "pigeon"; }; services = { displayManager = { sddm = { enable = true; theme = "catppuccin"; }; }; }; }\n',
   "chained config compact rendering"
+)
+
+eq(
+  lua2nix.render_module({ extra = lua2nix.arg("inputs").foo }),
+  '{ ... }@args:\n{\n  extra = args.inputs.foo;\n}\n',
+  "module binds @args when extra args are used"
 )
 
 expect_error("mixed table rejected", function()
@@ -335,7 +341,7 @@ eq(
       systemPackages = lua2nix.list({ pkgs.git }),
     },
   }),
-  '{ config, lib, pkgs, ... }@args:\n{\n  environment = {\n    systemPackages = [\n      pkgs.git\n    ];\n  };\n}\n',
+  '{ pkgs, ... }:\n{\n  environment = {\n    systemPackages = [\n      pkgs.git\n    ];\n  };\n}\n',
   "module with symbolic list"
 )
 
@@ -343,19 +349,19 @@ eq(
 
 eq(
   lua2nix.render_module(lua2nix.module({ a = 1 })),
-  "{ config, lib, pkgs, ... }@args:\n{\n  a = 1;\n}\n",
+  "{ ... }:\n{\n  a = 1;\n}\n",
   "explicit nix.module wrapper"
 )
 
 local multi_expected = [[
-{ config, lib, pkgs, ... }@args:
+{ ... }:
 {
   imports = [
-    ({ config, lib, pkgs, ... }@args:
+    ({ ... }:
     {
       a = 1;
     })
-    ({ config, lib, pkgs, ... }@args:
+    ({ ... }:
     {
       b = 2;
     })
@@ -412,7 +418,7 @@ eq(
     input_dir = fixture_dir,
     output_dir = fixture_dir,
   }),
-  '{ config, lib, pkgs, ... }@args:\n{\n  environment = {\n    systemPackages = [\n      pkgs.git\n    ];\n  };\n  imports = [\n    ./hardware-configuration.nix\n  ];\n}\n',
+  '{ pkgs, ... }:\n{\n  environment = {\n    systemPackages = [\n      pkgs.git\n    ];\n  };\n  imports = [\n    ./hardware-configuration.nix\n  ];\n}\n',
   "nix.import Lua fragment"
 )
 
@@ -781,7 +787,7 @@ eq(
 
 eq(
   lua2nix.render_module({ a = 1 }, { compact = true }),
-  "{ config, lib, pkgs, ... }@args: { a = 1; }\n",
+  "{ ... }: { a = 1; }\n",
   "compact module rendering"
 )
 
@@ -853,7 +859,7 @@ eq(
     lua2nix.module({ a = 1 }),
     lua2nix.module({ b = 2 })
   ))),
-  "{ config, lib, pkgs, ... }@args:\n{\n  a = 1;\n  b = 2;\n}\n",
+  "{ ... }:\n{\n  a = 1;\n  b = 2;\n}\n",
   "nix.merge unwraps nix.module wrappers"
 )
 
@@ -872,7 +878,7 @@ eq(
     input_dir = fixture_dir,
     output_dir = fixture_dir,
   }),
-  [=[{ config, lib, pkgs, ... }@args:
+  [=[{ pkgs, ... }:
 {
   environment = {
     systemPackages = [

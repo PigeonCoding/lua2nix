@@ -1,4 +1,4 @@
-{ config, lib, pkgs, ... }@args:
+{ lib, pkgs, ... }@args:
 {
   dynamic = {
     fixed = true;
