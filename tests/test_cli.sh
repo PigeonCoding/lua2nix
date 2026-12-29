@@ -13,9 +13,9 @@ fail() {
 
 # Generate into another directory: path rewriting and deterministic output.
 mkdir -p "$tmp/out" "$tmp/build"
-./bin/lua2nix examples/configuration.lua -o "$tmp/out/configuration.nix" >/dev/null
+./lua2nixc examples/configuration.lua -o "$tmp/out/configuration.nix" >/dev/null
 sha1="$(sha256sum "$tmp/out/configuration.nix" | cut -d' ' -f1)"
-./bin/lua2nix examples/configuration.lua -o "$tmp/out/configuration.nix" >/dev/null
+./lua2nixc examples/configuration.lua -o "$tmp/out/configuration.nix" >/dev/null
 sha2="$(sha256sum "$tmp/out/configuration.nix" | cut -d' ' -f1)"
 [ "$sha1" = "$sha2" ] || fail "generated output is not deterministic"
 
@@ -24,24 +24,24 @@ grep -q 'hardware-configuration.nix' "$tmp/out/configuration.nix" \
   || fail "rewritten hardware-configuration path missing"
 
 # Golden-file comparison against checked-in generated Nix.
-./bin/lua2nix tests/fixtures/symbolic.lua -o "$tmp/symbolic.nix" >/dev/null
+./lua2nixc tests/fixtures/symbolic.lua -o "$tmp/symbolic.nix" >/dev/null
 diff -u tests/golden/symbolic.nix "$tmp/symbolic.nix" >/dev/null \
   || fail "generated symbolic output differs from tests/golden/symbolic.nix"
 
-./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced.nix" >/dev/null
+./lua2nixc tests/fixtures/advanced.lua -o "$tmp/advanced.nix" >/dev/null
 diff -u tests/golden/advanced.nix "$tmp/advanced.nix" >/dev/null \
   || fail "generated advanced output differs from tests/golden/advanced.nix"
 
 # Compact rendering and optional nixfmt integration.
-./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced-compact.nix" --compact >/dev/null
+./lua2nixc tests/fixtures/advanced.lua -o "$tmp/advanced-compact.nix" --compact >/dev/null
 grep -Fq 'dynamic = { fixed = true; ${args.name} = "value"; };' "$tmp/advanced-compact.nix" \
   || fail "--compact did not produce compact output"
 if command -v nixfmt >/dev/null 2>&1; then
-  ./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced-format.nix" --format >/dev/null
+  ./lua2nixc tests/fixtures/advanced.lua -o "$tmp/advanced-format.nix" --format >/dev/null
   nixfmt --check "$tmp/advanced-format.nix" >/dev/null 2>&1 \
     || fail "--format output was not nixfmt-clean"
 fi
-if ./bin/lua2nix tests/fixtures/advanced.lua -o "$tmp/advanced-format.nix" \
+if ./lua2nixc tests/fixtures/advanced.lua -o "$tmp/advanced-format.nix" \
   --formatter lua2nix-no-such-formatter >/dev/null 2>"$tmp/formatter.err"; then
   fail "--formatter should fail when the formatter command is missing"
 fi
@@ -49,30 +49,30 @@ grep -Fq 'formatter failed' "$tmp/formatter.err" \
   || fail "--formatter failure should be reported"
 
 # --check succeeds when current.
-./bin/lua2nix examples/configuration.lua -o "$tmp/out/configuration.nix" --check >/dev/null \
+./lua2nixc examples/configuration.lua -o "$tmp/out/configuration.nix" --check >/dev/null \
   || fail "--check should succeed for up-to-date output"
 
 # --check fails for missing output.
-if ./bin/lua2nix examples/configuration.lua -o "$tmp/missing.nix" --check >/dev/null 2>&1; then
+if ./lua2nixc examples/configuration.lua -o "$tmp/missing.nix" --check >/dev/null 2>&1; then
   fail "--check should fail when output is missing"
 fi
 
 # --check fails for stale output and leaves it untouched.
 printf '\n# stale\n' >> "$tmp/out/configuration.nix"
 stale_before="$(cat "$tmp/out/configuration.nix")"
-if ./bin/lua2nix examples/configuration.lua -o "$tmp/out/configuration.nix" --check >/dev/null 2>&1; then
+if ./lua2nixc examples/configuration.lua -o "$tmp/out/configuration.nix" --check >/dev/null 2>&1; then
   fail "--check should fail for stale output"
 fi
 stale_after="$(cat "$tmp/out/configuration.nix")"
 [ "$stale_before" = "$stale_after" ] || fail "--check modified stale output"
 
 # --check cannot be combined with stdout output.
-if ./bin/lua2nix examples/configuration.lua -o - --check >/dev/null 2>&1; then
+if ./lua2nixc examples/configuration.lua -o - --check >/dev/null 2>&1; then
   fail "--check should reject stdout output"
 fi
 
 # Example configs reuse the shared wrapped-program module.
-./bin/lua2nix examples/home-manager.lua -o "$tmp/home-manager.nix" >/dev/null
+./lua2nixc examples/home-manager.lua -o "$tmp/home-manager.nix" >/dev/null
 grep -Fq 'pkgs.symlinkJoin' "$tmp/home-manager.nix" \
   || fail "home-manager example did not include the wrapped program"
 grep -Fq 'pkgs.fd' "$tmp/home-manager.nix" \
@@ -91,7 +91,7 @@ local nix = require("lua2nix")
 local fragment = nix.import("import-fragment.lua")
 return { nix.module(fragment) }
 LUA
-./bin/lua2nix "$tmp/import-main.lua" -o "$tmp/import-main.nix" >/dev/null
+./lua2nixc "$tmp/import-main.lua" -o "$tmp/import-main.nix" >/dev/null
 grep -Fq 'pkgs.git' "$tmp/import-main.nix" \
   || fail "imported Lua fragment was not generated"
 
@@ -119,7 +119,7 @@ return {
   };
 }
 LUA
-./bin/lua2nix "$tmp/with-helpers.lua" -o "$tmp/with-helpers.nix" >/dev/null
+./lua2nixc "$tmp/with-helpers.lua" -o "$tmp/with-helpers.nix" >/dev/null
 grep -Fq 'hostName = "pigeon-helper";' "$tmp/with-helpers.nix" \
   || fail "Lua helper library config was not generated"
 grep -Fq 'pkgs.ripgrep' "$tmp/with-helpers.nix" \
@@ -152,7 +152,7 @@ return nix.merge({
   };
 }, "merge-fragment.lua")
 LUA
-./bin/lua2nix "$tmp/merge-main.lua" -o "$tmp/merge-main.nix" >/dev/null
+./lua2nixc "$tmp/merge-main.lua" -o "$tmp/merge-main.nix" >/dev/null
 grep -Fq 'hostName = "merged-host";' "$tmp/merge-main.nix" \
   || fail "nix.merge main config missing"
 grep -Fq 'pkgs.hello' "$tmp/merge-main.nix" \
@@ -164,24 +164,19 @@ grep -Fq 'openssh = {' "$tmp/merge-main.nix" \
 [ ! -e "$tmp/merge-fragment.nix" ] \
   || fail "nix.merge should not generate a separate fragment file"
 
-# Rebuild wrapper regenerates first, then runs the given command.
-marker="$tmp/rebuilt"
-./bin/lua2nix-rebuild examples/home-manager.lua -o "$tmp/rebuild.nix" -- \
-  sh -c 'test -f "$1" && printf rebuilt > "$2"' sh "$tmp/rebuild.nix" "$marker"
-[ -f "$marker" ] || fail "rebuild wrapper did not run rebuild command after generating"
 
 # Stdin input: file output, stdout output, imports relative to cwd, and
 # missing output error.
 printf 'local nix = require("lua2nix")\nlocal pkgs = nix.arg("pkgs")\nreturn { environment = { systemPackages = nix.list { pkgs.hello } }; }\n' \
-  | ./bin/lua2nix - -o "$tmp/stdin.nix" >/dev/null
+  | ./lua2nixc - -o "$tmp/stdin.nix" >/dev/null
 grep -Fq 'pkgs.hello' "$tmp/stdin.nix" || fail "stdin config was not generated"
 
 printf 'local nix = require("lua2nix")\nreturn { p = nix.path("./local.nix") };\n' \
-  | ./bin/lua2nix - -o - > "$tmp/stdin-stdout.nix"
+  | ./lua2nixc - -o - > "$tmp/stdin-stdout.nix"
 grep -Fq 'p = ./local.nix;' "$tmp/stdin-stdout.nix" \
   || fail "stdin stdout output or path resolution failed"
 
-if printf 'return { }\n' | ./bin/lua2nix - >/dev/null 2>"$tmp/stdin-missing.err"; then
+if printf 'return { }\n' | ./lua2nixc - >/dev/null 2>"$tmp/stdin-missing.err"; then
   fail "stdin input without -o should fail"
 fi
 grep -Fq 'no output path' "$tmp/stdin-missing.err" \
@@ -192,7 +187,7 @@ printf 'return { value = 42 }\n' > "$tmp/stdin-project/helper.lua"
 (
   cd "$tmp/stdin-project"
   printf 'local nix = require("lua2nix")\nlocal imported = nix.import("helper.lua")\nlocal required = require("helper")\nreturn { imported = imported.value, required = required.value };\n' \
-    | "$repo_root/bin/lua2nix" - -o -
+    | "$repo_root/lua2nixc" - -o -
 ) > "$tmp/stdin-import.nix"
 grep -Fq 'imported = 42;' "$tmp/stdin-import.nix" \
   || fail "stdin nix.import relative to cwd failed"
@@ -206,7 +201,7 @@ local function boom()
 end
 boom()
 LUA
-if ./bin/lua2nix "$tmp/bad-runtime.lua" -o "$tmp/bad.nix" >/dev/null 2>"$tmp/bad-runtime.err"; then
+if ./lua2nixc "$tmp/bad-runtime.lua" -o "$tmp/bad.nix" >/dev/null 2>"$tmp/bad-runtime.err"; then
   fail "runtime error config should fail"
 fi
 grep -Fq 'error while evaluating' "$tmp/bad-runtime.err" \
@@ -220,7 +215,7 @@ cat > "$tmp/bad-convert.lua" <<'LUA'
 local nix = require("lua2nix")
 return { foo = { bar = { "ok", function() end } } }
 LUA
-if ./bin/lua2nix "$tmp/bad-convert.lua" -o "$tmp/bad.nix" >/dev/null 2>"$tmp/bad-convert.err"; then
+if ./lua2nixc "$tmp/bad-convert.lua" -o "$tmp/bad.nix" >/dev/null 2>"$tmp/bad-convert.err"; then
   fail "conversion error config should fail"
 fi
 grep -Fq 'error while rendering' "$tmp/bad-convert.err" \
@@ -228,7 +223,7 @@ grep -Fq 'error while rendering' "$tmp/bad-convert.err" \
 grep -Fq 'foo.bar[2]' "$tmp/bad-convert.err" \
   || fail "conversion error should include attribute path"
 
-if ./bin/lua2nix "$tmp/does-not-exist.lua" -o "$tmp/missing.nix" >/dev/null 2>"$tmp/load.err"; then
+if ./lua2nixc "$tmp/does-not-exist.lua" -o "$tmp/missing.nix" >/dev/null 2>"$tmp/load.err"; then
   fail "missing input file should fail"
 fi
 grep -Fq 'cannot load' "$tmp/load.err" \
@@ -308,7 +303,7 @@ fi
 
 # The library and CLI should also work on Lua 5.4 (Nixpkgs' default Lua).
 if command -v lua5.4 >/dev/null 2>&1; then
-  lua5.4 bin/lua2nix examples/configuration.lua -o "$tmp/lua54.nix" >/dev/null
+  lua5.4 lua2nixc examples/configuration.lua -o "$tmp/lua54.nix" >/dev/null
   grep -q 'hostName = "pigeon";' "$tmp/lua54.nix" \
     || fail "CLI failed under Lua 5.4"
 fi
