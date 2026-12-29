@@ -1857,10 +1857,13 @@ end
 function M.pkgs_list(pkgs, names)
   local out = {}
   for i, name in ipairs(names) do
-    out[i] = M.p(pkgs, name)
+    if type(name) == "string" then
+      out[i] = M.p(pkgs, name)
+    else
+      out[i] = name
+    end
   end
   return M.list(out)
 end
-
 
 return M
